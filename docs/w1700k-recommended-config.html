@@ -186,6 +186,47 @@ svg .b1{fill:var(--b1)}svg .b2{fill:var(--b2)}svg .b3{fill:var(--b3)}
 <path class="arA" d="M700,98 C725,98 725,143 748,143"/></svg><figcaption>HomeProxy 的 dns_redirect=0，DNS 由 AdGuard Home 接管，最后一跳由 HomeProxy 按域名分流。</figcaption></figure>
 <h3>为什么用 xray 而不用 sing-box 直连</h3>
 <p>sing-box 1.14.3 的 Reality 客户端连 Xray 26.10 服务端时，任何 uTLS 指纹都会报 <code>reality verification failed</code>，Xray 客户端可以连上。所以由本机 xray 负责连 VPS，HomeProxy 只把它当作一个 socks 节点。</p>
+<figure><svg viewBox="0 0 960 196" role="img" aria-label="sing-box 与 Xray 的 Reality 握手差异"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><text x="20" y="26" text-anchor="start" class="t">Xray ≥ 26.9.8 要求 ClientHello 带 X25519MLKEM768</text>
+<rect class="badbox" x="20" y="40" width="190" height="58" rx="8"/>
+<text x="115.0" y="64.5" text-anchor="middle" class="t">sing-box 客户端</text>
+<text x="115.0" y="81.5" text-anchor="middle" class="m">删掉 X25519MLKEM768</text>
+<rect class="box" x="260" y="40" width="190" height="58" rx="8"/>
+<text x="355.0" y="64.5" text-anchor="middle" class="t">Xray 服务端</text>
+<text x="355.0" y="81.5" text-anchor="middle" class="m">认不出 Reality 客户端</text>
+<rect class="box" x="500" y="40" width="190" height="58" rx="8"/>
+<text x="595.0" y="64.5" text-anchor="middle" class="t">转给伪装站</text>
+<text x="595.0" y="81.5" text-anchor="middle" class="m">www.example.com:443</text>
+<rect class="badbox" x="740" y="40" width="200" height="58" rx="8"/>
+<text x="840.0" y="64.5" text-anchor="middle" class="t">收到真证书</text>
+<text x="840.0" y="81.5" text-anchor="middle" class="m">reality verification failed</text>
+<path class="arR" d="M210,69 H258"/>
+<path class="arR" d="M450,69 H498"/>
+<path class="arR" d="M690,69 H738"/>
+<rect class="hi" x="20" y="122" width="190" height="58" rx="8"/>
+<text x="115.0" y="146.5" text-anchor="middle" class="t">xray 客户端</text>
+<text x="115.0" y="163.5" text-anchor="middle" class="m">带上 X25519MLKEM768</text>
+<rect class="ok" x="260" y="122" width="190" height="58" rx="8"/>
+<text x="355.0" y="146.5" text-anchor="middle" class="t">Xray 服务端</text>
+<text x="355.0" y="163.5" text-anchor="middle" class="m">Reality 认证通过</text>
+<rect class="ok" x="500" y="122" width="190" height="58" rx="8"/>
+<text x="595.0" y="146.5" text-anchor="middle" class="t">VLESS Vision</text>
+<text x="595.0" y="163.5" text-anchor="middle" class="m">正常代理</text>
+<path class="arG" d="M210,151 H258"/>
+<path class="arG" d="M450,151 H498"/></svg><figcaption>Xray 认不出 sing-box 的握手，把连接转给伪装站，sing-box 收到真证书后报错。</figcaption></figure>
+<table>
+<tr><th>办法</th><th>结果</th><th>说明</th></tr>
+<tr><td>升级 sing-box</td><td><span class="tag bad">暂时不行</span></td><td>据报告 1.14.4、1.15.0 alpha 仍删除 X25519MLKEM768；上游跟踪 SagerNet/sing-box#4520</td></tr>
+<tr><td>升级服务端 Xray</td><td><span class="tag bad">不行</span></td><td>提出这个要求的正是新版服务端</td></tr>
+<tr><td>服务端降到 Xray 26.7.28</td><td><span class="tag">能连，不推荐</span></td><td>影响所有客户端，并失去后量子密钥交换</td></tr>
+<tr><td>本机 xray 做 socks 上游</td><td><span class="tag ok">当前方案</span></td><td>xray 客户端原生支持；瓶颈都是 CPU 软件加密，直连也不会更快</td></tr>
+</table>
+<p>sing-box 正式版支持 X25519MLKEM768 后，可以改回直连，以去掉 xray。届时指纹要用 <code>chrome</code>：据报告，即使打了补丁，也只有 chrome 指纹会带上这项密钥。</p>
+<p class="sub">依据：KaringX/karing#1952、alireza0/s-ui#1299、Leadaxe/sing-box-lx#22、throneproj/Throne#1780 等用户报告，以及 Xray 的 REALITY 文档；均非 sing-box 官方说明。</p>
 <h3>两个关键点</h3>
 <figure><svg viewBox="0 0 960 236" role="img" aria-label="开机启动顺序"><defs>
 <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>

@@ -75,6 +75,39 @@ sing-box 1.14.3 的 Reality 客户端连 Xray 26.10 服务端时，任何 uTLS �
 都会报 `reality verification failed`，Xray 客户端可以连上。所以由本机
 xray 负责连 VPS，HomeProxy 只把它当作一个 socks 节点。
 
+原因：Xray 从 26.9.8 左右开始，要求 ClientHello 带上后量子密钥交换
+X25519MLKEM768；sing-box 的 Reality 客户端会把这一项删掉。服务端于是把
+sing-box 当成普通访客，转给伪装站，sing-box 收到真证书后报错。所以问题
+与指纹无关。
+
+```mermaid
+flowchart LR
+  subgraph F["sing-box 客户端"]
+    F1["删掉 X25519MLKEM768"] --> F2["Xray 认不出 Reality 客户端"] --> F3["转给伪装站"] --> F4["收到真证书<br/>reality verification failed"]
+  end
+  subgraph OK["xray 客户端"]
+    O1["带上 X25519MLKEM768"] --> O2["Reality 认证通过"] --> O3["VLESS Vision 正常代理"]
+  end
+```
+
+| 办法 | 结果 | 说明 |
+| --- | --- | --- |
+| 升级 sing-box | 暂时不行 | 据报告 1.14.4、1.15.0 alpha 仍删除这一项；上游跟踪 SagerNet/sing-box#4520 |
+| 升级服务端 Xray | 不行 | 提出这个要求的正是新版服务端 |
+| 服务端降到 Xray 26.7.28 | 能连，不推荐 | 影响所有客户端，并失去后量子密钥交换 |
+| 本机 xray 做 socks 上游 | 当前方案 | xray 客户端原生支持；瓶颈都是 CPU 软件加密，直连也不会更快 |
+
+sing-box 正式版支持 X25519MLKEM768 后，可以改回直连，以去掉 xray。届时
+指纹要用 `chrome`：据报告，即使打了补丁，也只有 chrome 指纹会带上这项
+密钥。
+
+依据是一些用户报告（[KaringX/karing#1952](https://github.com/KaringX/karing/issues/1952)、
+[alireza0/s-ui#1299](https://github.com/alireza0/s-ui/issues/1299)、
+[Leadaxe/sing-box-lx#22](https://github.com/Leadaxe/sing-box-lx/issues/22)、
+[throneproj/Throne#1780](https://github.com/throneproj/Throne/issues/1780)）
+和 [Xray REALITY 文档](https://xtls.github.io/en/config/transports/reality.html)，
+都不是 sing-box 官方说明。
+
 ### 关键点一：启动顺序
 
 ```mermaid
