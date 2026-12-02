@@ -1,0 +1,127 @@
+xray-core: install an init script and UCI config
+
+The helloworld package only installs the xray binary, because passwall and
+ssr-plus start xray themselves. A standalone xray (for example a socks
+upstream for HomeProxy) then has no service to start it at boot.
+
+Install the init script, UCI config and conffiles of the packages feed
+xray-core. The service stays disabled by default (enabled '0'), so
+passwall/ssr-plus setups are unaffected. START is 90 instead of 99 so that
+xray is up before HomeProxy (also S99, but sorted first), whose remote
+rule-sets may be fetched through it.
+
+diff --git a/xray-core/Makefile b/xray-core/Makefile
+index 60a4edc..cf7bd51 100644
+--- a/xray-core/Makefile
++++ b/xray-core/Makefile
+@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=xray-core
+ PKG_VERSION:=26.10.31
+-PKG_RELEASE:=2
++PKG_RELEASE:=3
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+ PKG_SOURCE_URL:=https://codeload.github.com/XTLS/Xray-core/tar.gz/v$(PKG_VERSION)?
+@@ -113,9 +113,20 @@ define Package/xray-core/description
+   It secures your network connections and thus protects your privacy.
+ endef
+ 
++define Package/xray-core/conffiles
++/etc/xray/
++/etc/config/xray
++endef
++
+ define Package/xray-core/install
+ 	$(INSTALL_DIR) $(1)/usr/bin
+ 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/.upx/xray $(1)/usr/bin/xray
++
++	$(INSTALL_DIR) $(1)/etc/xray/
++	$(INSTALL_DIR) $(1)/etc/config/
++	$(INSTALL_CONF) $(CURDIR)/files/xray.conf $(1)/etc/config/xray
++	$(INSTALL_DIR) $(1)/etc/init.d/
++	$(INSTALL_BIN) $(CURDIR)/files/xray.init $(1)/etc/init.d/xray
+ endef
+ 
+ $(eval $(call BuildPackage,xray-core))
+diff --git a/xray-core/files/xray.conf b/xray-core/files/xray.conf
+new file mode 100644
+index 0000000..362fbac
+--- /dev/null
++++ b/xray-core/files/xray.conf
+@@ -0,0 +1,11 @@
++
++config xray 'enabled'
++	option enabled '0'
++
++config xray 'config'
++	option confdir '/etc/xray'
++	list conffiles '/etc/xray/config.json'
++	option datadir '/usr/share/v2ray'
++	option dialer ''
++	option format 'json'
++
+diff --git a/xray-core/files/xray.init b/xray-core/files/xray.init
+new file mode 100755
+index 0000000..3914282
+--- /dev/null
++++ b/xray-core/files/xray.init
+@@ -0,0 +1,58 @@
++#!/bin/sh /etc/rc.common
++
++USE_PROCD=1
++START=90
++
++CONF="xray"
++PROG="/usr/bin/xray"
++
++start_service() {
++	config_load "$CONF"
++
++	local enabled
++	config_get_bool enabled "enabled" "enabled" "0"
++	[ "$enabled" -eq "1" ] || return 1
++
++	local confdir
++	local conffiles
++	local datadir
++	local dialer
++	local format
++
++	config_get confdir "config" "confdir"
++	config_get conffiles "config" "conffiles"
++	config_get datadir "config" "datadir" "/usr/share/xray"
++	config_get dialer "config" "dialer"
++	config_get format "config" "format" "json"
++
++	procd_open_instance "$CONF"
++	procd_set_param command "$PROG" run
++	[ -n "$confdir" ] && procd_append_param command -confdir "$confdir"
++	[ -n "$conffiles" ] && {
++		for i in $conffiles
++		do
++			procd_append_param command -config "$i"
++		done
++	}
++	[ -n "$format" ] && procd_append_param command -format "$format"
++	[ -n "$dialer" ] && procd_set_param env XRAY_BROWSER_DIALER="$dialer"
++	procd_set_param env XRAY_LOCATION_ASSET="$datadir"
++	procd_set_param file $conffiles
++
++	procd_set_param limits core="unlimited"
++	procd_set_param limits nofile="1000000 1000000"
++	procd_set_param stdout 1
++	procd_set_param stderr 1
++	procd_set_param respawn
++
++	procd_close_instance
++}
++
++reload_service() {
++	stop
++	start
++}
++
++service_triggers() {
++	procd_add_reload_trigger "$CONF"
++}
