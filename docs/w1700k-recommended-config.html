@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>W1700K 推荐配置与 VPN 方案</title><style>
+:root{--bg:#fbfbfa;--fg:#1f2328;--muted:#5f6670;--line:#d4d7dc;--card:#ffffff;
+--acc:#2563eb;--acc2:#0f9d76;--warn:#c2410c;--bad:#b91c1c;--soft:#eef2f7;--code:#f3f4f6;
+--b1:#2563eb;--b2:#0f9d76;--b3:#9aa3ae}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#e6e8eb;--muted:#9aa1ab;--line:#353a41;
+--card:#1d2024;--acc:#6ea0ff;--acc2:#34c79c;--warn:#fb923c;--bad:#f87171;--soft:#23272d;--code:#22262b;
+--b1:#6ea0ff;--b2:#34c79c;--b3:#6b7380}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,"Segoe UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 24px 80px}
+h1{font-size:28px;margin:0 0 6px}h2{font-size:21px;margin:44px 0 12px;padding-top:12px;border-top:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+.sub{color:var(--muted);margin:0 0 20px}
+.banner{border:1px solid var(--warn);color:var(--warn);background:transparent;border-radius:8px;padding:10px 14px;margin:14px 0}
+nav.toc{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 18px;margin:18px 0}
+nav.toc a{color:var(--acc);text-decoration:none;margin-right:16px;white-space:nowrap;display:inline-block}
+table{border-collapse:collapse;width:100%;margin:10px 0 16px;background:var(--card);font-size:14px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--soft);font-weight:600}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow:auto}
+pre code{background:none;padding:0}
+figure{margin:16px 0 22px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+figcaption{color:var(--muted);font-size:13px;margin-top:6px}
+svg{width:100%;height:auto;display:block}
+svg text{fill:var(--fg);font-size:13px;font-family:inherit}
+svg .m{fill:var(--muted);font-size:12px}
+svg .t{font-weight:600}
+svg .box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+svg .hi{fill:var(--soft);stroke:var(--acc);stroke-width:1.8}
+svg .ok{fill:var(--soft);stroke:var(--acc2);stroke-width:1.8}
+svg .badbox{fill:var(--soft);stroke:var(--bad);stroke-width:1.8}
+svg .grp{fill:none;stroke:var(--muted);stroke-width:1.2;stroke-dasharray:6 5}
+svg .ar{stroke:var(--fg);stroke-width:1.6;fill:none;marker-end:url(#ah)}
+svg .arA{stroke:var(--acc);stroke-width:2;fill:none;marker-end:url(#ahA)}
+svg .arG{stroke:var(--acc2);stroke-width:2;fill:none;marker-end:url(#ahG)}
+svg .arR{stroke:var(--bad);stroke-width:2;fill:none;stroke-dasharray:5 4;marker-end:url(#ahR)}
+svg .grid{stroke:var(--line);stroke-width:1}
+svg .b1{fill:var(--b1)}svg .b2{fill:var(--b2)}svg .b3{fill:var(--b3)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:14px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card b{display:block;font-size:13px;color:var(--muted);font-weight:500}
+.card span{font-size:18px;font-weight:600}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--muted);margin:4px 0 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.tag{display:inline-block;font-size:12px;padding:0 7px;border-radius:10px;border:1px solid var(--line);color:var(--muted)}
+.tag.ok{border-color:var(--acc2);color:var(--acc2)}.tag.bad{border-color:var(--bad);color:var(--bad)}
+
+.legend .sw{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+</style></head>
+<body><main>
+<h1>W1700K 推荐配置与 VPN 方案</h1><p class="sub">Gemtek W1700K（Airoha AN7581，4× Cortex-A53），Linux 6.18.60。实测时间 2026-11-24 至 2026-12-02。文中 IP 均为示例。</p>
+<nav class="toc"><a href="#conclusion">结论</a><a href="#proxy">代理与回家</a><a href="#firmware">固件 xray</a><a href="#perf">代理实测</a><a href="#crypto">加密路径</a><a href="#cpu">中断/NAPI</a><a href="#vpn">VPN 建议</a><a href="#templates">配置模板</a><a href="#ops">注意事项</a></nav>
+
+<h2 id="conclusion">结论</h2>
+<div class="cards">
+<div class="card"><b>IPsec 算法</b><span>ChaCha20-Poly1305</span></div>
+<div class="card"><b>AES-GCM 实现</b><span>NEON + 补丁 910</span></div>
+<div class="card"><b>EIP93 硬件加密</b><span>不启用</span></div>
+<div class="card"><b>代理</b><span>HomeProxy → xray → VPS</span></div>
+</div>
+<table>
+<tr><th>项目</th><th>推荐</th><th>依据</th></tr>
+<tr><td>IPsec 加密算法</td><td>首选 <code>chacha20poly1305</code>，备选 <code>aes256gcm16</code></td><td>ChaCha20 吞吐约为 AES-GCM 的 1.7–2 倍</td></tr>
+<tr><td>AES-GCM 实现</td><td><code>ctr-aes-neon</code> + <code>ghash-neon</code>，带四块聚合补丁</td><td>比 EIP93 各版本都快，也更稳定</td></tr>
+<tr><td>EIP93 硬件加密</td><td>不启用</td><td>GCM 场景下比 NEON 慢；内核自带驱动会 panic</td></tr>
+<tr><td>中断与 NAPI</td><td>保持 <code>packet-steering.sh</code> 默认分配</td><td>手动绑核没有提升吞吐</td></tr>
+<tr><td>内核崩溃处理</td><td><code>kernel.panic=3</code>，<code>kernel.panic_on_oops=0</code></td><td>panic 后 3 秒自动重启</td></tr>
+<tr><td>NAT 加速</td><td><code>flow_offloading=1</code>，<code>flow_offloading_hw=1</code></td><td>走 PPE 硬件转发</td></tr>
+<tr><td>代理</td><td>HomeProxy 分流，经本机 xray 走 VLESS Reality</td><td>sing-box 1.14.3 的 Reality 客户端连不上 Xray 26.10</td></tr>
+</table>
+
+<h2 id="proxy">代理与回家通道</h2>
+<p>路由器通过自建 VPS 实现分流代理和远程回家。VPS 上运行 3x-ui 与 Xray（VLESS + Reality + Vision），另开一条 WireGuard 隧道，由路由器主动连出。</p>
+<p class="banner">本节所有 IP、端口、SNI 都是示例值，请换成自己的实际参数。</p>
+<h3>出站分流</h3>
+<figure><svg viewBox="0 0 960 300" role="img" aria-label="出站流量分流示意图"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><rect class="grp" x="150" y="14" width="420" height="272" rx="12"/>
+<text x="162" y="34" text-anchor="start" class="t">W1700K 路由器</text>
+<rect class="box" x="16" y="115" width="112" height="70" rx="8"/>
+<text x="72.0" y="145.5" text-anchor="middle" class="t">LAN 设备</text>
+<text x="72.0" y="162.5" text-anchor="middle" class="m">192.168.1.x</text>
+<rect class="hi" x="172" y="100" width="170" height="100" rx="8"/>
+<text x="257.0" y="137.0" text-anchor="middle" class="t">HomeProxy</text>
+<text x="257.0" y="154.0" text-anchor="middle" class="m">sing-box</text>
+<text x="257.0" y="171.0" text-anchor="middle" class="m">按大陆/海外分流</text>
+<rect class="box" x="386" y="46" width="168" height="54" rx="8"/>
+<text x="470.0" y="68.5" text-anchor="middle" class="t">直连 direct-out</text>
+<text x="470.0" y="85.5" text-anchor="middle" class="m">PPE 硬件转发</text>
+<rect class="hi" x="386" y="202" width="168" height="62" rx="8"/>
+<text x="470.0" y="220.0" text-anchor="middle" class="t">xray</text>
+<text x="470.0" y="237.0" text-anchor="middle" class="m">socks 127.0.0.1:10808</text>
+<text x="470.0" y="254.0" text-anchor="middle" class="m">出站带 mark 100</text>
+<rect class="box" x="600" y="46" width="168" height="54" rx="8"/>
+<text x="684.0" y="68.5" text-anchor="middle" class="t">上级路由 / 运营商</text>
+<text x="684.0" y="85.5" text-anchor="middle" class="m">网关 192.168.0.1</text>
+<rect class="ok" x="600" y="202" width="168" height="62" rx="8"/>
+<text x="684.0" y="220.0" text-anchor="middle" class="t">VPS · Xray</text>
+<text x="684.0" y="237.0" text-anchor="middle" class="m">203.0.113.10:443</text>
+<text x="684.0" y="254.0" text-anchor="middle" class="m">VLESS Reality Vision</text>
+<rect class="box" x="810" y="46" width="130" height="54" rx="8"/>
+<text x="875.0" y="77.0" text-anchor="middle" class="t">国内网站</text>
+<rect class="box" x="810" y="206" width="130" height="54" rx="8"/>
+<text x="875.0" y="237.0" text-anchor="middle" class="t">海外网站</text>
+<path class="ar" d="M128,150 H170"/>
+<path class="ar" d="M342,130 C362,130 362,73 384,73"/>
+<text x="257" y="92" text-anchor="middle" class="m">大陆 IP/域名 ↗</text>
+<path class="arA" d="M342,170 C362,170 362,233 384,233"/>
+<text x="257" y="218" text-anchor="middle" class="m">其他 ↘</text>
+<path class="ar" d="M554,73 H598"/>
+<path class="ar" d="M768,73 H808"/>
+<path class="arA" d="M554,233 H598"/>
+<path class="arG" d="M768,233 H808"/></svg><figcaption>LAN 流量先经 HomeProxy 分流：大陆流量直连，其余交给本机 xray，经 Reality 发往 VPS。</figcaption></figure>
+<h3>远程回家</h3>
+<figure><svg viewBox="0 0 960 225" role="img" aria-label="远程回家通道示意图"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><rect class="grp" x="150" y="20" width="292" height="190" rx="12"/>
+<text x="162" y="40" text-anchor="start" class="t">VPS 203.0.113.10</text>
+<rect class="grp" x="518" y="20" width="292" height="190" rx="12"/>
+<text x="530" y="40" text-anchor="start" class="t">W1700K</text>
+<rect class="box" x="10" y="80" width="120" height="64" rx="8"/>
+<text x="70.0" y="107.5" text-anchor="middle" class="t">远程设备</text>
+<text x="70.0" y="124.5" text-anchor="middle" class="m">手机 / 笔记本</text>
+<rect class="ok" x="170" y="56" width="260" height="54" rx="8"/>
+<text x="300.0" y="78.5" text-anchor="middle" class="t">Xray Reality :443</text>
+<text x="300.0" y="95.5" text-anchor="middle" class="m">freedom 放行 LAN 段与 WG 段</text>
+<rect class="box" x="170" y="140" width="260" height="54" rx="8"/>
+<text x="300.0" y="162.5" text-anchor="middle" class="t">wg0  10.10.0.1</text>
+<text x="300.0" y="179.5" text-anchor="middle" class="m">UDP 51820</text>
+<rect class="hi" x="530" y="140" width="260" height="54" rx="8"/>
+<text x="660.0" y="162.5" text-anchor="middle" class="t">vpshub  10.10.0.2</text>
+<text x="660.0" y="179.5" text-anchor="middle" class="m">keepalive 25 s，路由器主动连出</text>
+<rect class="box" x="530" y="56" width="260" height="54" rx="8"/>
+<text x="660.0" y="78.5" text-anchor="middle" class="t">br-lan  192.168.1.1</text>
+<text x="660.0" y="95.5" text-anchor="middle" class="m">防火墙区 vpshub ⇄ lan</text>
+<rect class="box" x="836" y="80" width="116" height="64" rx="8"/>
+<text x="894.0" y="107.5" text-anchor="middle" class="t">家里设备</text>
+<text x="894.0" y="124.5" text-anchor="middle" class="m">192.168.1.x</text>
+<path class="arA" d="M130,104 C150,104 150,83 168,83"/>
+<text x="132" y="70" text-anchor="middle" class="m">Reality</text>
+<path class="ar" d="M300,110 V138"/>
+<path class="arG" d="M432,160 H528"/>
+<path class="arG" d="M528,176 H432"/>
+<text x="480" y="152" text-anchor="middle" class="m">WireGuard</text>
+<text x="480" y="196" text-anchor="middle" class="m">路由器发起</text>
+<path class="ar" d="M660,138 V112"/>
+<path class="ar" d="M790,83 C812,83 812,104 834,104"/></svg><figcaption>远程设备用普通 Reality 用户连 VPS，VPS 的 freedom 出站放行 LAN 段，经 WireGuard 回到家里。</figcaption></figure>
+<h3>DNS 链路</h3>
+<figure><svg viewBox="0 0 960 180" role="img" aria-label="DNS 解析链路"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><rect class="box" x="10" y="60" width="110" height="56" rx="8"/>
+<text x="65.0" y="83.5" text-anchor="middle" class="t">客户端</text>
+<text x="65.0" y="100.5" text-anchor="middle" class="m">DHCP 下发 DNS</text>
+<rect class="hi" x="160" y="60" width="150" height="56" rx="8"/>
+<text x="235.0" y="83.5" text-anchor="middle" class="t">AdGuard Home</text>
+<text x="235.0" y="100.5" text-anchor="middle" class="m">:53  广告过滤</text>
+<rect class="box" x="350" y="60" width="150" height="56" rx="8"/>
+<text x="425.0" y="83.5" text-anchor="middle" class="t">dnsmasq</text>
+<text x="425.0" y="100.5" text-anchor="middle" class="m">:54  本地主机名</text>
+<rect class="hi" x="540" y="60" width="160" height="56" rx="8"/>
+<text x="620.0" y="83.5" text-anchor="middle" class="t">HomeProxy DNS</text>
+<text x="620.0" y="100.5" text-anchor="middle" class="m">:5333  按域名分流</text>
+<rect class="box" x="750" y="10" width="196" height="50" rx="8"/>
+<text x="848.0" y="30.5" text-anchor="middle" class="t">国内域名</text>
+<text x="848.0" y="47.5" text-anchor="middle" class="m">223.5.5.5 直连</text>
+<rect class="ok" x="750" y="118" width="196" height="50" rx="8"/>
+<text x="848.0" y="138.5" text-anchor="middle" class="t">海外域名</text>
+<text x="848.0" y="155.5" text-anchor="middle" class="m">8.8.8.8 经 xray 代理</text>
+<path class="ar" d="M120,88 H158"/>
+<path class="ar" d="M310,88 H348"/>
+<path class="ar" d="M500,88 H538"/>
+<path class="ar" d="M700,80 C725,80 725,35 748,35"/>
+<path class="arA" d="M700,98 C725,98 725,143 748,143"/></svg><figcaption>HomeProxy 的 dns_redirect=0，DNS 由 AdGuard Home 接管，最后一跳由 HomeProxy 按域名分流。</figcaption></figure>
+<h3>为什么用 xray 而不用 sing-box 直连</h3>
+<p>sing-box 1.14.3 的 Reality 客户端连 Xray 26.10 服务端时，任何 uTLS 指纹都会报 <code>reality verification failed</code>，Xray 客户端可以连上。所以由本机 xray 负责连 VPS，HomeProxy 只把它当作一个 socks 节点。</p>
+<h3>两个关键点</h3>
+<figure><svg viewBox="0 0 960 236" role="img" aria-label="开机启动顺序"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><path class="grid" d="M40,70 H920"/>
+<circle cx="60" cy="70" r="7" style="fill:var(--acc)"/>
+<rect class="box" x="40" y="92" width="200" height="50" rx="8"/>
+<text x="140.0" y="112.5" text-anchor="middle" class="t">S19</text>
+<text x="140.0" y="129.5" text-anchor="middle" class="m">adguardhome / dnsmasq / firewall</text>
+<circle cx="285" cy="70" r="7" style="fill:var(--acc)"/>
+<rect class="box" x="265" y="92" width="200" height="50" rx="8"/>
+<text x="365.0" y="112.5" text-anchor="middle" class="t">S20</text>
+<text x="365.0" y="129.5" text-anchor="middle" class="m">network（含 vpshub）</text>
+<circle cx="510" cy="70" r="7" style="fill:var(--acc)"/>
+<rect class="hi" x="490" y="92" width="200" height="50" rx="8"/>
+<text x="590.0" y="112.5" text-anchor="middle" class="t">S90</text>
+<text x="590.0" y="129.5" text-anchor="middle" class="m">xray  ← 补丁 110</text>
+<circle cx="735" cy="70" r="7" style="fill:var(--acc)"/>
+<rect class="hi" x="715" y="92" width="200" height="50" rx="8"/>
+<text x="815.0" y="112.5" text-anchor="middle" class="t">S99</text>
+<text x="815.0" y="129.5" text-anchor="middle" class="m">homeproxy（拉取规则集）</text>
+<rect class="badbox" x="40" y="172" width="880" height="48" rx="8"/>
+<text x="480.0" y="191.5" text-anchor="middle" class="t">如果 xray 也是 S99</text>
+<text x="480.0" y="208.5" text-anchor="middle" class="m">按字母序 homeproxy 先启动 → 经 10808 下载规则集失败 → sing-box 崩溃循环 → DNS（:5333）失效，国内网站也打不开</text>
+<text x="40" y="40" text-anchor="start" class="t">开机启动顺序（/etc/rc.d）</text></svg><figcaption>补丁 110 把 xray 的 START 设为 90，保证它在 HomeProxy 之前启动。</figcaption></figure>
+<figure><svg viewBox="0 0 960 222" role="img" aria-label="xray 出站 mark 的作用"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><text x="20" y="28" text-anchor="start" class="t">不设 mark：xray 连 VPS 的报文被 HomeProxy 的 nft 规则重定向</text>
+<rect class="box" x="20" y="44" width="150" height="50" rx="8"/>
+<text x="95.0" y="64.5" text-anchor="middle" class="t">xray 拨号</text>
+<text x="95.0" y="81.5" text-anchor="middle" class="m">203.0.113.10:443</text>
+<rect class="box" x="220" y="44" width="190" height="50" rx="8"/>
+<text x="315.0" y="64.5" text-anchor="middle" class="t">nft output 链</text>
+<text x="315.0" y="81.5" text-anchor="middle" class="m">非大陆 IP → redirect</text>
+<rect class="badbox" x="460" y="44" width="190" height="50" rx="8"/>
+<text x="555.0" y="64.5" text-anchor="middle" class="t">sing-box :5331</text>
+<text x="555.0" y="81.5" text-anchor="middle" class="m">又转回 xray（环路）</text>
+<rect class="badbox" x="700" y="44" width="230" height="50" rx="8"/>
+<text x="815.0" y="64.5" text-anchor="middle" class="t">sing-box 未运行时</text>
+<text x="815.0" y="81.5" text-anchor="middle" class="m">connection refused</text>
+<path class="ar" d="M170,69 H218"/>
+<path class="arR" d="M410,69 H458"/>
+<path class="arR" d="M650,69 H698"/>
+<text x="20" y="140" text-anchor="start" class="t">sockopt.mark = 100（= homeproxy.infra.self_mark）</text>
+<rect class="hi" x="20" y="156" width="150" height="50" rx="8"/>
+<text x="95.0" y="176.5" text-anchor="middle" class="t">xray 拨号</text>
+<text x="95.0" y="193.5" text-anchor="middle" class="m">SO_MARK 0x64</text>
+<rect class="ok" x="220" y="156" width="190" height="50" rx="8"/>
+<text x="315.0" y="176.5" text-anchor="middle" class="t">nft output 链</text>
+<text x="315.0" y="193.5" text-anchor="middle" class="m">meta mark 0x64 return</text>
+<rect class="box" x="460" y="156" width="190" height="50" rx="8"/>
+<text x="555.0" y="176.5" text-anchor="middle" class="t">WAN → 上级路由</text>
+<text x="555.0" y="193.5" text-anchor="middle" class="m">192.168.0.1</text>
+<rect class="ok" x="700" y="156" width="230" height="50" rx="8"/>
+<text x="815.0" y="176.5" text-anchor="middle" class="t">VPS Xray :443</text>
+<text x="815.0" y="193.5" text-anchor="middle" class="m">Reality 握手成功</text>
+<path class="ar" d="M170,181 H218"/>
+<path class="arG" d="M410,181 H458"/>
+<path class="arG" d="M650,181 H698"/></svg><figcaption>sockopt.mark 必须等于 homeproxy.infra.self_mark（默认 100）。</figcaption></figure>
+
+<h2 id="firmware">固件中的 xray-core</h2>
+<table>
+<tr><th>改动</th><th>位置</th><th>说明</th></tr>
+<tr><td>选入 xray-core</td><td><code>w1700k.config</code></td><td><code>CONFIG_PACKAGE_xray-core=y</code></td></tr>
+<tr><td>关闭 naive 出站</td><td><code>w1700k.config</code></td><td>依赖 cronet，编译报 <code>invalid flag in #cgo LDFLAGS: -l:libcronet.a</code>；用不到</td></tr>
+<tr><td>补 init / UCI / conffiles</td><td><code>patches/feeds/helloworld/xray-core/110-add-init-script-and-uci-config.patch</code></td><td>helloworld 版原本只装二进制；服务默认关闭，不影响 passwall/ssr-plus</td></tr>
+<tr><td>START=90</td><td>同上</td><td>早于 S99 homeproxy</td></tr>
+<tr><td>conffiles 含 <code>/etc/xray/</code></td><td>同上</td><td>sysupgrade 会保留 <code>config.json</code></td></tr>
+</table>
+<p><code>package/feeds/xray-core</code> 用的是 helloworld feed 的版本（见 <code>scripts/select-feed-providers.sh</code>）。
+它带 AN7581 EIP93 AES-GCM overlay，但只在加载 EIP93 驱动时启用；本固件不含 EIP93，xray 自动使用 Go 软件实现。</p>
+
+
+<h2 id="perf">代理实测</h2>
+<p>2026-12-02 在路由器上经 socks 测试。</p>
+<figure><svg viewBox="0 0 960 134" role="img" aria-label="代理吞吐"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><path class="grid" d="M300.0,8 V108"/>
+<text x="300.0" y="124" text-anchor="middle" class="m">0</text>
+<path class="grid" d="M496.7,8 V108"/>
+<text x="496.7" y="124" text-anchor="middle" class="m">100</text>
+<path class="grid" d="M693.3,8 V108"/>
+<text x="693.3" y="124" text-anchor="middle" class="m">200</text>
+<path class="grid" d="M890.0,8 V108"/>
+<text x="890.0" y="124" text-anchor="middle" class="m">300</text>
+<text x="940" y="124" text-anchor="end" class="m">Mbit/s</text>
+<text x="290" y="25.0" text-anchor="end" class="">单连接</text>
+<rect class="b1" x="300" y="14" width="59.0" height="14" rx="3"/>
+<text x="365.0" y="25" text-anchor="start" class="m">30</text>
+<text x="290" y="55.0" text-anchor="end" class="">4 路 HTTP（明文，全程加密）</text>
+<rect class="b1" x="300" y="44" width="182.9" height="14" rx="3"/>
+<text x="488.9" y="55" text-anchor="start" class="m">93</text>
+<text x="290" y="85.0" text-anchor="end" class="">4 路 HTTPS（Vision 透传）</text>
+<rect class="b1" x="300" y="74" width="533.0" height="14" rx="3"/>
+<text x="839.0" y="85" text-anchor="start" class="m">271</text></svg><div class="legend"><span><i class="sw" style="background:var(--b1)"></i>下载吞吐</span></div><figcaption>明文流量需要 xray 用 Go 软件实现做 AES-GCM，CPU 约 90%；HTTPS 走 Vision 透传，基本不再加密。</figcaption></figure>
+<p>日常流量以 HTTPS 为主，主要受线路限制。明文流量受这颗没有 AES 指令的 CPU 限制，约 90 Mbit/s 一档。</p>
+
+
+<h2 id="crypto">加密路径</h2>
+<p>AN7581 的 4× Cortex-A53 没有 ARMv8 AES 和 PMULL 扩展，AES 与 GHASH 只能用 NEON 实现。</p>
+<table>
+<tr><th>模块 / 补丁</th><th>作用</th></tr>
+<tr><td><code>kmod-crypto-aes-arm64-neon</code></td><td><code>ctr-aes-neon</code>，优先级 200</td></tr>
+<tr><td><code>kmod-crypto-ghash-arm64</code></td><td>无 PMULL 时提供 <code>ghash-neon</code>，优先级 150</td></tr>
+<tr><td><code>pending-6.18/910-crypto-arm64-ghash-aggregate-four-blocks.patch</code></td><td>ghash-neon 每次处理四块，约 +8%；来自 LGA1150/ponwrt PR #1</td></tr>
+<tr><td>内核 lib 层 ChaCha20 / Poly1305 NEON</td><td>WireGuard 与 IPsec <code>rfc7539esp</code> 共用</td></tr>
+<tr><td><code>kmod-crypto-hw-eip93</code></td><td>不选入</td></tr>
+</table>
+<h3>IPsec 实测</h3>
+<p>一条 ESP 隧道模式 SA，<code>iperf3 -P4 --bidir</code>，每次 35 秒（ChaCha20 另测 10 分钟）。区间数据取中值。</p>
+<figure><svg viewBox="0 0 960 373" role="img" aria-label="IPsec 吞吐对比"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><path class="grid" d="M330.0,8 V347"/>
+<text x="330.0" y="363" text-anchor="middle" class="m">0</text>
+<path class="grid" d="M442.0,8 V347"/>
+<text x="442.0" y="363" text-anchor="middle" class="m">100</text>
+<path class="grid" d="M554.0,8 V347"/>
+<text x="554.0" y="363" text-anchor="middle" class="m">200</text>
+<path class="grid" d="M666.0,8 V347"/>
+<text x="666.0" y="363" text-anchor="middle" class="m">300</text>
+<path class="grid" d="M778.0,8 V347"/>
+<text x="778.0" y="363" text-anchor="middle" class="m">400</text>
+<path class="grid" d="M890.0,8 V347"/>
+<text x="890.0" y="363" text-anchor="middle" class="m">500</text>
+<text x="940" y="363" text-anchor="end" class="m">Mbit/s</text>
+<text x="320" y="33.5" text-anchor="end" class="">ChaCha20-Poly1305（10 分钟）</text>
+<rect class="b1" x="330" y="14" width="355.0" height="14" rx="3"/>
+<text x="691.0" y="25" text-anchor="start" class="m">317</text>
+<rect class="b2" x="330" y="31" width="487.2" height="14" rx="3"/>
+<text x="823.2" y="42" text-anchor="start" class="m">435</text>
+<text x="320" y="80.5" text-anchor="end" class="">AES-GCM NEON + 补丁 910</text>
+<rect class="b1" x="330" y="61" width="217.3" height="14" rx="3"/>
+<text x="553.3" y="72" text-anchor="start" class="m">194</text>
+<rect class="b2" x="330" y="78" width="231.8" height="14" rx="3"/>
+<text x="567.8" y="89" text-anchor="start" class="m">207</text>
+<text x="320" y="127.5" text-anchor="end" class="">AES-GCM NEON（无 910）</text>
+<rect class="b1" x="330" y="108" width="199.4" height="14" rx="3"/>
+<text x="535.4" y="119" text-anchor="start" class="m">178</text>
+<rect class="b2" x="330" y="125" width="216.2" height="14" rx="3"/>
+<text x="552.2" y="136" text-anchor="start" class="m">193</text>
+<text x="320" y="174.5" text-anchor="end" class="">EIP93 r42，中断在 CPU3</text>
+<rect class="b1" x="330" y="155" width="156.8" height="14" rx="3"/>
+<text x="492.8" y="166" text-anchor="start" class="m">140</text>
+<rect class="b2" x="330" y="172" width="207.2" height="14" rx="3"/>
+<text x="543.2" y="183" text-anchor="start" class="m">185</text>
+<text x="320" y="221.5" text-anchor="end" class="">EIP93 r42，中断在 CPU0</text>
+<rect class="b1" x="330" y="202" width="157.9" height="14" rx="3"/>
+<text x="493.9" y="213" text-anchor="start" class="m">141</text>
+<rect class="b2" x="330" y="219" width="162.4" height="14" rx="3"/>
+<text x="498.4" y="230" text-anchor="start" class="m">145</text>
+<text x="320" y="268.5" text-anchor="end" class="">EIP93 r37 + ghash-neon</text>
+<rect class="b1" x="330" y="249" width="261.0" height="14" rx="3"/>
+<text x="597.0" y="260" text-anchor="start" class="m">233</text>
+<rect class="b2" x="330" y="266" width="101.9" height="14" rx="3"/>
+<text x="437.9" y="277" text-anchor="start" class="m">91</text>
+<text x="320" y="315.5" text-anchor="end" class="">参考：WireGuard</text>
+<rect class="b1" x="330" y="296" width="397.6" height="14" rx="3"/>
+<text x="733.6" y="307" text-anchor="start" class="m">355</text>
+<rect class="b2" x="330" y="313" width="330.4" height="14" rx="3"/>
+<text x="666.4" y="324" text-anchor="start" class="m">295</text></svg><div class="legend"><span><i class="sw" style="background:var(--b1)"></i>路由器解密</span><span><i class="sw" style="background:var(--b2)"></i>路由器加密</span></div><figcaption>单个 SA 的每个方向只能用一个核处理，图中就是单条隧道的上限。</figcaption></figure>
+<h3>不启用 EIP93 的原因</h3>
+<table>
+<tr><th>版本</th><th>问题</th><th>结果</th></tr>
+<tr><td>内核自带驱动</td><td>环满时在 softirq 里调用 <code>usleep_range()</code></td><td><span class="tag bad">ESP 负载下 panic</span></td></tr>
+<tr><td>ponwrt r37</td><td>GHASH 在完成回调里串行执行</td><td>加密方向约 90 Mbit/s</td></tr>
+<tr><td>ponwrt r42</td><td>ESP skb 未按缓存行对齐，每个请求整包复制；解密先 GHASH 后 CTR</td><td>两个方向都慢于 NEON</td></tr>
+<tr><td>r37</td><td>删除全部 SA 后引用计数仍为 1</td><td>无法 rmmod</td></tr>
+</table>
+<h2 id="cpu">中断与 NAPI 分布</h2>
+<figure><svg viewBox="0 0 960 150" role="img" aria-label="CPU 核心分配"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--fg)"/></marker>
+<marker id="ahA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ahG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc2)"/></marker>
+<marker id="ahR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker>
+</defs><rect class="hi" x="20" y="20" width="215" height="90" rx="8"/>
+<text x="127.5" y="52.0" text-anchor="middle" class="t">CPU0</text>
+<text x="127.5" y="69.0" text-anchor="middle" class="m">全部硬中断</text>
+<text x="127.5" y="86.0" text-anchor="middle" class="m">以太网 QDMA / PCIe（Wi-Fi）</text>
+<rect class="box" x="255" y="20" width="215" height="90" rx="8"/>
+<text x="362.5" y="52.0" text-anchor="middle" class="t">CPU1</text>
+<text x="362.5" y="69.0" text-anchor="middle" class="m">napi/phy0-*（轮转）</text>
+<text x="362.5" y="86.0" text-anchor="middle" class="m">napi/qdma_eth-0 可调度</text>
+<rect class="box" x="490" y="20" width="215" height="90" rx="8"/>
+<text x="597.5" y="52.0" text-anchor="middle" class="t">CPU2</text>
+<text x="597.5" y="69.0" text-anchor="middle" class="m">napi/phy0-*（轮转）</text>
+<text x="597.5" y="86.0" text-anchor="middle" class="m">mt76-tx phy0</text>
+<rect class="box" x="725" y="20" width="215" height="90" rx="8"/>
+<text x="832.5" y="52.0" text-anchor="middle" class="t">CPU3</text>
+<text x="832.5" y="69.0" text-anchor="middle" class="m">napi/phy0-*（轮转）</text>
+<text x="832.5" y="86.0" text-anchor="middle" class="m">napi/qdma_eth-0 可调度</text>
+<text x="480" y="136" text-anchor="middle" class="m">packet-steering.sh 默认分配；单个 IPsec SA 每个方向只占一个核，手动绑核没有提升吞吐</text></svg><figcaption>对照测试：以太网 NAPI 固定到 CPU1–3 后吞吐 178+192 / 176+199，与默认 180+196 / 181+193 相同。</figcaption></figure>
+
+
+<h2 id="vpn">VPN 配置建议</h2>
+<table>
+<tr><th>场景</th><th>建议</th></tr>
+<tr><td>IPsec（strongSwan / swanctl）</td><td><code>esp_proposals = chacha20poly1305-x25519,aes256gcm16-x25519</code>；IKE 阶段 ChaCha20 由 <code>strongswan-mod-openssl</code> 提供</td></tr>
+<tr><td>手机原生 IKEv2</td><td>不一定支持 ChaCha20，会退回 AES-GCM，部署前逐个确认</td></tr>
+<tr><td>WireGuard</td><td>固定 ChaCha20-Poly1305，单隧道约 300 Mbit/s，可分散到多核</td></tr>
+<tr><td>代理（Xray）</td><td>VLESS + Reality + Vision；HTTPS 流量透传，明文流量受 CPU 限制</td></tr>
+</table>
+
+
+<h2 id="templates">配置模板</h2>
+<h3>/etc/xray/config.json（权限 600）</h3>
+<pre><code>{
+  &quot;log&quot;: { &quot;loglevel&quot;: &quot;warning&quot; },
+  &quot;inbounds&quot;: [{
+    &quot;tag&quot;: &quot;socks-in&quot;, &quot;listen&quot;: &quot;127.0.0.1&quot;, &quot;port&quot;: 10808,
+    &quot;protocol&quot;: &quot;socks&quot;, &quot;settings&quot;: { &quot;auth&quot;: &quot;noauth&quot;, &quot;udp&quot;: true }
+  }],
+  &quot;outbounds&quot;: [{
+    &quot;tag&quot;: &quot;vps&quot;, &quot;protocol&quot;: &quot;vless&quot;,
+    &quot;settings&quot;: { &quot;vnext&quot;: [{ &quot;address&quot;: &quot;203.0.113.10&quot;, &quot;port&quot;: 443,
+      &quot;users&quot;: [{ &quot;id&quot;: &quot;&lt;UUID&gt;&quot;, &quot;encryption&quot;: &quot;none&quot;, &quot;flow&quot;: &quot;xtls-rprx-vision&quot; }] }] },
+    &quot;streamSettings&quot;: {
+      &quot;network&quot;: &quot;tcp&quot;,
+      &quot;sockopt&quot;: { &quot;mark&quot;: 100 },
+      &quot;security&quot;: &quot;reality&quot;,
+      &quot;realitySettings&quot;: { &quot;serverName&quot;: &quot;www.example.com&quot;, &quot;fingerprint&quot;: &quot;chrome&quot;,
+        &quot;publicKey&quot;: &quot;&lt;REALITY_PUBLIC_KEY&gt;&quot;, &quot;shortId&quot;: &quot;&lt;SHORT_ID&gt;&quot;, &quot;spiderX&quot;: &quot;/&quot; }
+    }
+  }]
+}</code></pre>
+<h3>/etc/config/xray</h3>
+<pre><code>config xray 'enabled'
+	option enabled '1'
+
+config xray 'config'
+	option confdir '/etc/xray'
+	list conffiles '/etc/xray/config.json'
+	option datadir '/usr/share/v2ray'
+	option format 'json'</code></pre>
+<h3>HomeProxy、回家通道与 VPS</h3>
+<table>
+<tr><th>位置</th><th>设置</th></tr>
+<tr><td>HomeProxy 节点 <code>vps_xray</code></td><td><code>type socks</code>，<code>address 127.0.0.1</code>，<code>port 10808</code>，<code>socks_version 5</code></td></tr>
+<tr><td>HomeProxy 主设置</td><td><code>main_node vps_xray</code>，<code>routing_mode bypass_mainland_china</code>，<code>proxy_mode redirect_tproxy</code>，<code>ipv6_support 1</code>，<code>infra.dns_redirect 0</code></td></tr>
+<tr><td>网络接口 <code>vpshub</code></td><td><code>proto wireguard</code>，地址 <code>10.10.0.2/24</code>；对端 <code>203.0.113.10:51820</code>，<code>allowed_ips 10.10.0.0/24</code>，<code>persistent_keepalive 25</code></td></tr>
+<tr><td>防火墙区 <code>vpshub</code></td><td>input/output ACCEPT，forward REJECT；转发 <code>vpshub ⇄ lan</code></td></tr>
+<tr><td>VPS WireGuard</td><td><code>wg-quick@wg0</code>，地址 <code>10.10.0.1/24</code>，监听 UDP 51820</td></tr>
+<tr><td>VPS Xray 模板</td><td>在屏蔽 <code>geoip:private</code> 之前放行 <code>192.168.1.0/24</code>、<code>10.10.0.0/24</code>（routing 规则 + freedom finalRules）</td></tr>
+<tr><td>3x-ui 用户</td><td>改用户走面板 API，不直接写数据库</td></tr>
+</table>
+
+
+<h2 id="ops">刷机与测试注意事项</h2>
+<table>
+<tr><th>事项</th><th>做法</th><th>原因</th></tr>
+<tr><td>刷机前备份</td><td><code>sysupgrade -b /tmp/bk.tgz</code> 后拷到电脑</td><td>sysupgrade 按<b>当前运行固件</b>的 keep.d 列表保留文件；中间版本漏了 conffiles，再往后刷时文件会丢</td></tr>
+<tr><td>只刷编译成功的镜像</td><td><code>make</code> 返回 0 再刷</td><td>曾在编译失败后刷入了旧镜像</td></tr>
+<tr><td>确认 WAN 是 1G</td><td><code>cat /sys/class/net/wan/speed</code></td><td>网线接触不良时只协商到 100M，所有方案都被限在约 85 Mbit/s</td></tr>
+<tr><td>确认 SA 用的实现</td><td>查看 <code>/proc/crypto</code> 中 <code>rfc4106</code>/<code>rfc7539esp</code> 的 driver</td><td>已有 GCM 实例在换模块后不会自动切换，重启后再建 SA</td></tr>
+<tr><td>双重 NAT</td><td>让上级（192.168.0.1）桥接或设 DMZ</td><td>当前 WAN 在上级路由器后面</td></tr>
+</table>
+
+</main></body></html>
