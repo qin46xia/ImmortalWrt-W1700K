@@ -1,0 +1,41 @@
+luci-app-homeproxy: keep sing-box 1.14 starting with a proxy domain list
+
+With routing mode bypass_mainland_china and a non-empty proxy domain list,
+generate_client.uc adds a DNS rule that rejects SVCB/HTTPS queries
+(query_type 64/65) for the proxy domains. sing-box 1.14 refuses query_type
+in the same DNS configuration as the legacy `strategy` rule action and
+legacy address-filter rules (the geoip-cn rule set inside a DNS rule),
+both of which this mode generates:
+
+  FATAL initialize dns router: Legacy `strategy` DNS rule action option
+  is deprecated in sing-box 1.14.0 ...
+  FATAL start router: initialize rule-set[1]: geoip-cn: validate dns
+  rule[3]: sub rule[1]: Legacy Address Filter Fields in DNS rules is
+  deprecated in sing-box 1.14.0 ...
+
+The second error only appears once the geoip-cn rule set is loaded from
+the cache, so `sing-box check` passes and the service then crash-loops.
+HomeProxy stops, and with it every DNS lookup routed through it.
+
+Only add the SVCB/HTTPS filter in gfwlist mode, as before the proxy list
+existed. The proxy domains are resolved by the remote DNS server anyway,
+so their HTTPS records carry remote addresses.
+
+--- a/applications/luci-app-homeproxy/root/etc/homeproxy/scripts/generate_client.uc
++++ b/applications/luci-app-homeproxy/root/etc/homeproxy/scripts/generate_client.uc
+@@ -453,10 +453,12 @@
+ 			server: (routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns'
+ 		});
+ 
+-	/* Filter out SVCB/HTTPS queries for "exquisite" Apple devices */
+-	if (routing_mode === 'gfwlist' || length(proxy_domain_list))
++	/* Filter out SVCB/HTTPS queries for "exquisite" Apple devices.
++	 * Only in gfwlist mode: sing-box 1.14 refuses query_type next to the
++	 * legacy strategy / address-filter DNS rules of bypass_mainland_china.
++	 */
++	if (routing_mode === 'gfwlist')
+ 		push(config.dns.rules, {
+-			rule_set: (routing_mode !== 'gfwlist') ? 'proxy-domain' : null,
+ 			query_type: [64, 65],
+ 			action: 'reject'
+ 		});
