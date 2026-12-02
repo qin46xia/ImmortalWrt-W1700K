@@ -1,8 +1,8 @@
 # W1700K 推荐配置与 VPN 加密路径
 
 本文记录 Gemtek W1700K（Airoha AN7581，4× Cortex-A53）的推荐配置，
-以及 2026-11-24 至 2026-12-01 的实测依据。适用于 `w1700k.config`
-构建的固件。本文对应的提交是 `a0a73f19a24`，Linux 版本为 6.18.60。
+以及 2026-11-24 至 2026-12-02 的实测依据。适用于 `w1700k.config`
+构建的固件，Linux 版本为 6.18.60。
 
 ## 结论
 
@@ -14,6 +14,7 @@
 | 中断与 NAPI | 保持 `packet-steering.sh` 默认分配 | 手动绑核没有提升吞吐 |
 | 内核崩溃处理 | `kernel.panic=3`，`kernel.panic_on_oops=0` | panic 后 3 秒自动重启，Oops 不强制重启 |
 | NAT 加速 | `flow_offloading=1`，`flow_offloading_hw=1` | 走 PPE 硬件转发 |
+| 代理 | HomeProxy 分流，经本机 xray 走 VLESS Reality 到 VPS | sing-box 的 Reality 客户端连不上 Xray 26.10，详见下文 |
 
 ## 加密路径
 
@@ -84,6 +85,137 @@ LAN 侧是一台 2.5G 有线主机。命令为 `iperf3 -P4 --bidir`，每次 35 
   AES-GCM，吞吐约为上表的 AES-GCM 档。部署前要逐个客户端确认。
 - **WireGuard：** 固定使用 ChaCha20-Poly1305，单隧道约 300 Mbit/s 一档。
   它的处理能分散到多个核上。
+
+## 代理与回家通道（当前部署方案）
+
+2026-12-01 起，路由器通过自建 VPS 实现分流代理和远程回家。VPS 上运行
+3x-ui 和 Xray（VLESS + Reality + Vision），并开着一条 WireGuard 隧道。
+下文用 `<VPS_IP>`、`<UUID>` 等占位符表示实际参数，真实值不进仓库。
+
+### 结构
+
+```
+LAN 设备 ──> HomeProxy（sing-box，redirect/tproxy）
+              ├─ 大陆域名/IP ──> 直连
+              └─ 其他 ──> socks 127.0.0.1:10808 ──> xray ──VLESS Reality──> VPS:443
+
+DNS：客户端 ──> AdGuard Home :53 ──> dnsmasq :54 ──> HomeProxy :5333
+
+远程设备 ──Reality──> VPS ──WireGuard wg0 10.66.0.1 ⇄ 10.66.0.2 vpshub──> 192.168.50.0/24
+```
+
+### 为什么用 xray 而不是 sing-box 直连
+
+sing-box 1.14.3 的 Reality 客户端连不上 Xray 26.10 服务端，任何 uTLS
+指纹都会报 "reality verification failed"。Xray 客户端可以连上。所以
+由本机 xray 负责连 VPS，HomeProxy 只把它当作一个 socks 节点。
+
+### 固件中的 xray-core
+
+- `w1700k.config` 选入 `xray-core`，关闭 `XRAY_CORE_NAIVE`。naive
+  出站依赖 cronet，在本仓库的工具链上编译失败（`invalid flag in #cgo
+  LDFLAGS: -l:libcronet.a`），也用不到。
+- `package/feeds/xray-core` 用的是 helloworld feed 的版本，见
+  `scripts/select-feed-providers.sh`。这个版本原本只安装二进制文件，
+  `patches/feeds/helloworld/xray-core/110-add-init-script-and-uci-config.patch`
+  给它补上了 init 脚本、`/etc/config/xray` 和 conffiles：
+  - 服务默认关闭（`enabled '0'`），不影响 passwall/ssr-plus。
+  - `START=90`。HomeProxy 也是 S99，按字母序会排在 xray 前面。HomeProxy
+    启动时要经 xray 下载规则集，xray 没起来它就会崩溃循环，DNS 也会
+    随之失效。
+  - conffiles 包含 `/etc/xray/`，所以 sysupgrade 会保留 `config.json`。
+- helloworld 版带有 AN7581 EIP93 AES-GCM overlay。它只在加载了 EIP93
+  驱动时才启用。本固件不含 EIP93，xray 会自动使用 Go 的软件实现。
+
+### 路由器配置
+
+`/etc/config/xray`：
+
+```
+config xray 'enabled'
+	option enabled '1'
+
+config xray 'config'
+	option confdir '/etc/xray'
+	list conffiles '/etc/xray/config.json'
+	option datadir '/usr/share/v2ray'
+	option format 'json'
+```
+
+`/etc/xray/config.json`（权限 600）：
+
+```json
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [{
+    "tag": "socks-in", "listen": "127.0.0.1", "port": 10808,
+    "protocol": "socks", "settings": { "auth": "noauth", "udp": true }
+  }],
+  "outbounds": [{
+    "tag": "vps", "protocol": "vless",
+    "settings": { "vnext": [{ "address": "<VPS_IP>", "port": 443,
+      "users": [{ "id": "<UUID>", "encryption": "none", "flow": "xtls-rprx-vision" }] }] },
+    "streamSettings": {
+      "network": "tcp",
+      "sockopt": { "mark": 100 },
+      "security": "reality",
+      "realitySettings": { "serverName": "<SNI>", "fingerprint": "chrome",
+        "publicKey": "<REALITY_PUBLIC_KEY>", "shortId": "<SHORT_ID>", "spiderX": "/" }
+    }
+  }]
+}
+```
+
+`sockopt.mark` 必须等于 `homeproxy.infra.self_mark`（默认 100）。缺了这一项，
+xray 自己连 VPS 的流量会被 HomeProxy 的 nft 规则重定向给 sing-box。
+sing-box 没起来时，连接会被拒（"connection refused"）；sing-box 起来后
+又会绕回 xray。
+
+HomeProxy（`/etc/config/homeproxy`）：
+
+- 节点 `vps_xray`：`type socks`，`address 127.0.0.1`，`port 10808`，
+  `socks_version 5`。
+- `main_node vps_xray`，`routing_mode bypass_mainland_china`，
+  `proxy_mode redirect_tproxy`，`ipv6_support 1`。
+- `infra.dns_redirect 0`。DNS 由 AdGuard Home 接管，它的上游是
+  dnsmasq `127.0.0.1:54`。
+
+回家通道（`/etc/config/network`、`/etc/config/firewall`）：
+
+- 接口 `vpshub`：`proto wireguard`，地址 `10.66.0.2/24`。
+- 对端：endpoint `<VPS_IP>:<WG_PORT>`，`allowed_ips 10.66.0.0/24`，
+  `persistent_keepalive 25`，由路由器主动连出，不需要公网入站。
+- 防火墙区 `vpshub`：input/output ACCEPT，forward REJECT，并允许
+  `vpshub ⇄ lan` 双向转发。
+
+VPS 侧：
+
+- `wg-quick@wg0`，地址 `10.66.0.1/24`。
+- 3x-ui 的 Xray 模板中，在屏蔽 `geoip:private` 的规则之前，先放行
+  `192.168.50.0/24` 和 `10.66.0.0/24`（routing 规则加 freedom 出站）。
+  这样远程客户端用普通的 Reality 用户就能访问家里的 192.168.50.x。
+- 修改 3x-ui 用户请走面板 API，不要直接写数据库。
+
+### 实测（2026-12-02，路由器上经 socks 测，RTT 约 168 ms）
+
+| 测试 | 吞吐 | 说明 |
+| --- | --- | --- |
+| 单连接 | 约 30 Mbit/s | 主要受延迟限制 |
+| 4 路 HTTP | 93 Mbit/s | CPU 约 90%，xray 用 Go 软件实现做 AES-GCM |
+| 4 路 HTTPS | 271 Mbit/s | Vision 直接透传内层 TLS，CPU 主要花在 curl 自身 |
+
+日常流量以 HTTPS 为主，主要受线路限制。明文流量受这颗没有 AES 指令的
+CPU 限制，约 90 Mbit/s 一档。
+
+### 刷机前备份
+
+sysupgrade 按**当前运行固件**的 keep.d 列表保留文件。如果中间版本的
+固件漏了某个 conffiles，再从它往后刷时，那份文件就会丢失。手工维护的
+配置在刷机前先备份到别处：
+
+```
+ssh root@<路由器> 'sysupgrade -b /tmp/bk.tgz && cat /tmp/bk.tgz' > router-backup.tgz
+```
 
 ## 中断与 NAPI 分布
 
