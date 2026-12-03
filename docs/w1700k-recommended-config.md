@@ -303,6 +303,8 @@ config xray 'config'
 | 确认 WAN 是 1G | `cat /sys/class/net/wan/speed` | 网线接触不良时只协商到 100M，所有方案都被限在约 85 Mbit/s |
 | 确认 SA 用的实现 | 查看 `/proc/crypto` 中 `rfc4106`/`rfc7539esp` 的 driver | 已有 GCM 实例在换模块后不会自动切换，重启后再建 SA |
 | 双重 NAT | 让上级路由桥接，或设 DMZ 指向 W1700K | WAN 接在上级路由后面时 |
+| 远程管理 | 不开放 WAN SSH；经 VPS 跳板 `ssh -J root@203.0.113.10 root@10.10.0.2`，LuCI 用 `-L` 端口转发 | 跳板依赖 WAN 和隧道在线，务必保留串口或 LAN 作兜底 |
+| 突然全断 | 先查 `logread \| grep "wan: Link"` 和 uptime | 曾因 WAN 网线松动整机失联，路由器本身并未重启 |
 
 ## 稳定性设置
 

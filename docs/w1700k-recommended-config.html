@@ -492,6 +492,8 @@ config xray 'config'
 <tr><td>确认 WAN 是 1G</td><td><code>cat /sys/class/net/wan/speed</code></td><td>网线接触不良时只协商到 100M，所有方案都被限在约 85 Mbit/s</td></tr>
 <tr><td>确认 SA 用的实现</td><td>查看 <code>/proc/crypto</code> 中 <code>rfc4106</code>/<code>rfc7539esp</code> 的 driver</td><td>已有 GCM 实例在换模块后不会自动切换，重启后再建 SA</td></tr>
 <tr><td>双重 NAT</td><td>让上级（192.168.0.1）桥接或设 DMZ</td><td>当前 WAN 在上级路由器后面</td></tr>
+<tr><td>远程管理</td><td>不开放 WAN SSH；经 VPS 跳板 <code>ssh -J root@203.0.113.10 root@10.10.0.2</code>，LuCI 用 <code>-L</code> 端口转发</td><td>跳板依赖 WAN 和隧道在线，务必保留串口或 LAN 作兜底</td></tr>
+<tr><td>突然全断</td><td>先查 <code>logread | grep "wan: Link"</code> 和 uptime</td><td>曾因 WAN 网线松动整机失联，路由器本身并未重启</td></tr>
 </table>
 
 </main></body></html>
