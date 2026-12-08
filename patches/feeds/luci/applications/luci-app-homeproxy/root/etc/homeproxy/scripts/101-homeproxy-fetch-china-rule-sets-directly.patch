@@ -1,0 +1,57 @@
+luci-app-homeproxy: fetch the China rule sets directly
+
+In routing mode bypass_mainland_china, the geoip-cn, geosite-cn and
+geosite-noncn rule sets are remote rule sets downloaded through main-out,
+the proxy node. Their cache lives in /var/run/homeproxy/cache.db, on
+tmpfs. After a reboot, or after the cache is lost, sing-box cannot start
+while the proxy is down: the rule sets fail to download, the service
+crash-loops, and every DNS lookup routed through HomeProxy fails, so
+mainland sites stop working too, even though they never needed the
+proxy.
+
+Download them through direct-out instead. The URLs already point at the
+jsDelivr fastly mirror, which is reachable from mainland China, and
+direct-out carries the self mark, so the fetch bypasses the HomeProxy
+redirect.
+
+Tested on W1700K: with xray stopped and cache.db removed, HomeProxy
+starts, the rule sets download directly, and mainland DNS and HTTPS keep
+working.
+
+--- a/applications/luci-app-homeproxy/root/etc/homeproxy/scripts/generate_client.uc
++++ b/applications/luci-app-homeproxy/root/etc/homeproxy/scripts/generate_client.uc
+@@ -845,27 +845,31 @@
+ 			]
+ 		});
+ 
++	/* Fetch the China rule sets directly (jsDelivr fastly is reachable from
++	 * mainland China): through main-out, sing-box cannot start without a
++	 * cached copy while the proxy is down, and every DNS lookup goes with it.
++	 */
+ 	if (routing_mode === 'bypass_mainland_china') {
+ 		push(config.route.rule_set, {
+ 			type: 'remote',
+ 			tag: 'geoip-cn',
+ 			format: 'binary',
+ 			url: 'https://fastly.jsdelivr.net/gh/1715173329/IPCIDR-CHINA@rule-set/cn.srs',
+-			download_detour: 'main-out'
++			download_detour: 'direct-out'
+ 		});
+ 		push(config.route.rule_set, {
+ 			type: 'remote',
+ 			tag: 'geosite-cn',
+ 			format: 'binary',
+ 			url: 'https://fastly.jsdelivr.net/gh/1715173329/sing-geosite@rule-set-unstable/geosite-geolocation-cn.srs',
+-			download_detour: 'main-out'
++			download_detour: 'direct-out'
+ 		});
+ 		push(config.route.rule_set, {
+ 			type: 'remote',
+ 			tag: 'geosite-noncn',
+ 			format: 'binary',
+ 			url: 'https://fastly.jsdelivr.net/gh/1715173329/sing-geosite@rule-set-unstable/geosite-geolocation-!cn.srs',
+-			download_detour: 'main-out'
++			download_detour: 'direct-out'
+ 		});
+ 	}
+ 
