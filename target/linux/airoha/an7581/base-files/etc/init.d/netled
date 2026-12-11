@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+#
+# W1700K: LEDs off while the Internet is reachable, red status LED when not
+# (/usr/bin/netled). Other an7581 boards keep their normal LED behaviour.
+
+START=99
+USE_PROCD=1
+
+. "$IPKG_INSTROOT/lib/functions.sh"
+
+start_service() {
+	case "$(board_name)" in
+	gemtek,w1700k-ubi) ;;
+	*) return 0 ;;
+	esac
+
+	procd_open_instance
+	procd_set_param command /usr/bin/netled
+	procd_set_param respawn
+	procd_close_instance
+}

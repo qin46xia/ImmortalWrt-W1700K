@@ -1,0 +1,46 @@
+#!/bin/sh
+# LEDs as a fault indicator: every LED off while the Internet is reachable,
+# the fault LED on after FAIL_MAX consecutive failed checks.
+# The fault LED defaults to red:status, else yellow:status (NETLED_BAD overrides).
+# State is re-asserted every cycle, so other LED triggers cannot creep back.
+TARGETS="${NETLED_TARGETS:-223.5.5.5 119.29.29.29}"
+INTERVAL="${NETLED_INTERVAL:-30}"
+FAIL_MAX="${NETLED_FAIL_MAX:-2}"
+BAD="${NETLED_BAD:-}"
+if [ -z "$BAD" ]; then
+	for c in red:status yellow:status; do
+		[ -d "/sys/class/leds/$c" ] && { BAD=$c; break; }
+	done
+fi
+
+set_led() { # set_led <sysfs dir> <brightness>
+	grep -q '\[none\]' "$1/trigger" || echo none > "$1/trigger"
+	[ "$(cat "$1/brightness")" = "$2" ] || echo "$2" > "$1/brightness"
+}
+
+apply() { # apply ok|bad
+	for d in /sys/class/leds/*; do
+		if [ "$1" = bad ] && [ "${d##*/}" = "$BAD" ]; then
+			set_led "$d" "$(cat "$d/max_brightness")"
+		else
+			set_led "$d" 0
+		fi
+	done
+}
+
+online() {
+	for t in $TARGETS; do
+		ping -c 1 -W 3 "$t" >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+
+fails=0 state=
+while :; do
+	if online; then fails=0; else fails=$((fails + 1)); fi
+	if [ "$fails" -ge "$FAIL_MAX" ]; then new=bad; else new=ok; fi
+	apply "$new"
+	[ -n "$state" ] && [ "$new" != "$state" ] && logger -t netled "network $new"
+	state=$new
+	sleep "$INTERVAL"
+done
