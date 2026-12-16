@@ -1,270 +1,1135 @@
 From: LGA1150 <9155358+LGA1150@users.noreply.github.com>
-Subject: [PATCH] crypto: arm64/ghash - aggregate four blocks with byte PMULL
+Subject: [PATCH] crypto: arm64/ghash - interleave scalar and NEON work
 
-Process four GHASH blocks per iteration using precomputed H through H^4,
-32-bit Karatsuba products and one byte-PMULL Montgomery reduction. Keep
-the key operands in caller-saved registers without a stack frame or an
-expanded rotation table. Leave the original single-block helper in place
-for short updates and tails.
+Compute four GHASH products together. Split eight of the nine 32-bit
+products per block at 16 bits and use byte rotations for the ninth.
+Overlap scalar reduction with NEON work on the next four blocks.
 
-Port the four-block implementation from Linux branch ghash-neon-4x-regs0:
-https://github.com/LGA1150/linux/commit/45ac7f74626dd6c15f097ea1f3964b52cbc797b9
+Interleave saves and restores of x19 through x24 with the first and
+last products. The 48-byte frame is used only for calls with at least
+three blocks. Keep one- and two-block tails in registers, handle a
+three-block prefix without reading before the input, and retain the
+original helper for padded final blocks.
 
-Linux 6.18 stores reflected keys and the accumulator as native-endian u64
-pairs, so use .2d loads and stores for those values. Clear the optional
-head argument when tail-calling its existing five-argument p8 helper.
-Keep the raw-key copy and expand the standalone ghash-neon context to
-80 bytes for four reflected powers. The CE AES-GCM implementation and
-the Crypto API algorithm names and priorities are unchanged.
+Keep the raw key and four reflected powers in an 80-byte context for
+little-endian arm64. Leave the CE AES-GCM path and the Crypto API
+algorithm names and priorities unchanged.
 
+Link: https://github.com/LGA1150/linux/commit/2a0fb6a1117c3db08ffa725103035f55edca4f2c
 Signed-off-by: LGA1150 <9155358+LGA1150@users.noreply.github.com>
 ---
 
 --- a/arch/arm64/crypto/ghash-ce-core.S
 +++ b/arch/arm64/crypto/ghash-ce-core.S
-@@ -358,6 +358,217 @@
+@@ -358,6 +358,1078 @@
  SYM_TYPED_FUNC_START(pmull_ghash_update_p8)
  	__pmull_ghash	p8
  SYM_FUNC_END(pmull_ghash_update_p8)
 +
++#ifndef CONFIG_CPU_BIG_ENDIAN
 +	.text
 +
-+	/* Prepare the next key operand while retiring the current products. */
-+	.macro		__pmull_p8_4x_products, ad, p0, p1, p2, add=0, \
-+			lo=x6, hi=x7, cross=0, lo2=x4, hi2=x5
-+	tbl		v18.16b, {\ad\().16b}, v25.16b
-+	.if		\cross
-+	eor		x16, \lo, \lo, lsr #32
-+	.endif
-+	pmull		v19.8h, \ad\().8b, v9.8b
-+	.if		\cross
-+	eor		x17, \hi, \hi, lsr #32
-+	.endif
-+	pmull2		v20.8h, \ad\().16b, v9.16b
-+	pmull		v21.8h, \ad\().8b, v10.8b
-+	pmull2		v22.8h, \ad\().16b, v10.16b
-+	.if		\add
-+	eor		v19.16b, v19.16b, v20.16b
-+	eor		\p0\().16b, \p0\().16b, v19.16b
-+	.else
-+	eor		\p0\().16b, v19.16b, v20.16b
-+	.endif
-+	pmull		v19.8h, v18.8b, v9.8b
-+	pmull2		v20.8h, v18.16b, v9.16b
-+	.if		\cross
-+	fmov		s9, w16
-+	eor		x16, \lo2, \lo2, lsr #32
-+	.else
-+	fmov		d9, \lo
-+	.endif
-+	eor		v21.16b, v21.16b, v22.16b
-+	.if		\cross
-+	mov		v9.s[1], w17
-+	eor		x17, \hi2, \hi2, lsr #32
-+	mov		v9.s[2], w16
-+	.else
-+	mov		v9.d[1], \hi
-+	.endif
-+	pmull		v22.8h, \ad\().8b, v11.8b
-+	.if		\cross
-+	mov		v9.s[3], w17
-+	.else
-+	tbl		v10.16b, {v9.16b}, v25.16b
-+	.endif
-+	pmull2		v23.8h, \ad\().16b, v11.16b
-+	.if		\cross
-+	tbl		v10.16b, {v9.16b}, v25.16b
-+	.endif
-+	rev32		v11.8h, v9.8h
-+	eor		v19.16b, v19.16b, v20.16b
-+	.if		\add
-+	eor		v21.16b, v21.16b, v19.16b
-+	eor		\p1\().16b, \p1\().16b, v21.16b
-+	eor		v22.16b, v22.16b, v23.16b
-+	eor		\p2\().16b, \p2\().16b, v22.16b
-+	.else
-+	eor		\p1\().16b, v21.16b, v19.16b
-+	eor		\p2\().16b, v22.16b, v23.16b
-+	.endif
-+	.endm
-+
-+	.macro		__pmull_p8_4x_reconstruct, rq
-+	tbl		v18.16b, {v13.16b}, v26.16b
-+	tbl		v19.16b, {v16.16b}, v26.16b
-+	tbl		v20.16b, {v13.16b}, v27.16b
-+	tbl		v21.16b, {v16.16b}, v27.16b
-+	eor		v12.16b, v12.16b, v18.16b
-+	eor		v15.16b, v15.16b, v19.16b
-+	rev64		v18.4s, v14.4s
-+	rev64		v19.4s, v17.4s
-+	eor		v12.16b, v12.16b, v20.16b
-+	eor		v15.16b, v15.16b, v21.16b
-+	eor		v14.16b, v14.16b, v18.16b
-+	eor		v17.16b, v17.16b, v19.16b
-+	tbl		v14.16b, {v14.16b}, v30.16b
-+	tbl		v17.16b, {v17.16b}, v30.16b
-+	eor		v12.16b, v12.16b, v14.16b
-+	eor		v15.16b, v15.16b, v17.16b
-+	eor		v18.16b, v12.16b, v15.16b
-+	ext		v19.16b, v18.16b, v18.16b, #8
-+	eor		v18.16b, v18.16b, v19.16b
-+	tbl		v18.16b, {v18.16b}, v28.16b
-+	eor		\rq\().16b, v12.16b, v18.16b
-+	.endm
-+
-+	.macro		__pmull_p8_4x_cross, a, b, out
-+	rev64		v18.4s, \a\().4s
-+	rev64		v19.4s, \b\().4s
-+	eor		v18.16b, v18.16b, \a\().16b
-+	eor		v19.16b, v19.16b, \b\().16b
-+	uzp1		\out\().4s, v18.4s, v19.4s
-+	.endm
-+
-+	.macro		__pmull_p8_4x_input
-+	ld1		{v18.16b-v21.16b}, [x2], #64
-+	rev64		v18.16b, v18.16b
-+	rev64		v19.16b, v19.16b
-+	rev64		v20.16b, v20.16b
-+	rev64		v21.16b, v21.16b
-+	ext		v31.16b, v31.16b, v31.16b, #8
-+	eor		v18.16b, v18.16b, v31.16b
-+	zip2		v0.2d, v18.2d, v19.2d
-+	zip1		v1.2d, v18.2d, v19.2d
-+	zip2		v2.2d, v20.2d, v21.2d
-+	zip1		v3.2d, v20.2d, v21.2d
-+	eor		v4.16b, v0.16b, v1.16b
-+	eor		v5.16b, v2.16b, v3.16b
-+	.endm
-+
-+	.macro		__pmull_p8_4x_reduce
-+	eor		v18.16b, v6.16b, v7.16b
-+	ext		v19.16b, v6.16b, v7.16b, #8
-+	eor		v8.16b, v8.16b, v18.16b
-+	eor		v8.16b, v8.16b, v19.16b
-+	zip1		v6.2d, v6.2d, v8.2d
-+	zip2		v7.2d, v8.2d, v7.2d
-+	pmull		v18.8h, v6.8b, v29.8b
-+	pmull2		v19.8h, v6.16b, v29.16b
-+	eor		v7.16b, v7.16b, v6.16b
-+	uzp1		v20.16b, v18.16b, v19.16b
-+	uzp2		v21.16b, v18.16b, v19.16b
-+	ext		v20.16b, v20.16b, v20.16b, #1
-+	shl		v23.2d, v29.2d, #56
-+	pmull2		v22.8h, v20.16b, v23.16b
-+	eor		v21.16b, v21.16b, v20.16b
-+	eor		v7.16b, v7.16b, v21.16b
-+	eor		v31.16b, v7.16b, v22.16b
-+	.endm
-+
 +	/*
-+	 * x0: block count, x1: GHASH accumulator, x2: GHASH input,
-+	 * x3: reflected powers H, H^2, H^3, H^4 as native-endian u64 pairs.
++	 * Copyright (C) 2026 LGA1150
 +	 *
-+	 * x4-x7 retain the low halves of H^4 through H, x8-x11 their high
-+	 * halves, and x12-x15 their XORs.  x16-x17 construct the inner
-+	 * Karatsuba cross operands.  No stack or callee-saved GPR is used.
++	 * x0 counts blocks, x1 points to the GHASH accumulator, x2 to
++	 * input and x3 to the reflected powers H through H^4.
++	 *
++	 * Fold (Y ^ X1) H^4, X2 H^3, X3 H^2 and X4 H together before
++	 * reduction.  Split eight of the nine 32-bit Karatsuba products
++	 * per block at 16 bits.  For the ninth, use byte rotations to
++	 * form four products in parallel.
++	 *
++	 * v17/v18 hold the low/high limbs of H and H^2 and v19/v20 those
++	 * of H^3 and H^4.  v1/v2 hold the XORs of the 64-bit limbs and
++	 * v31/v16 hold the XORs of adjacent 32-bit limbs.  v21, v22 and
++	 * v25 hold the shuffle masks.
++	 * Interleave the byte products with scalar shifts and XORs, and
++	 * finish reducing each group while starting the next one.
 +	 */
 +SYM_FUNC_START(pmull_ghash_update_p8_4x)
-+	cbz		x0, .Lfour_exit
-+	cmp		x0, #4
-+	b.lo		.Lfour_tail
-+	adr_l		x4, .Lpmull_p8_4x_masks
-+	ld1		{v25.16b-v28.16b}, [x4], #64
-+	ld1		{v30.16b}, [x4]
-+	add		x4, x3, #32
-+	ld1		{v0.2d-v1.2d}, [x4]
-+	ld1		{v2.2d-v3.2d}, [x3]
-+	zip1		v4.2d, v1.2d, v0.2d
-+	zip2		v5.2d, v1.2d, v0.2d
-+	zip1		v6.2d, v3.2d, v2.2d
-+	zip2		v7.2d, v3.2d, v2.2d
-+	eor		v8.16b, v4.16b, v5.16b
-+	eor		v9.16b, v6.16b, v7.16b
-+	umov		x4, v4.d[0]
-+	umov		x5, v4.d[1]
-+	umov		x6, v6.d[0]
-+	umov		x7, v6.d[1]
-+	umov		x8, v5.d[0]
-+	umov		x9, v5.d[1]
-+	umov		x10, v7.d[0]
-+	umov		x11, v7.d[1]
-+	umov		x12, v8.d[0]
-+	umov		x13, v8.d[1]
-+	umov		x14, v9.d[0]
-+	umov		x15, v9.d[1]
-+	ld1		{v31.2d}, [x1]
-+	movi		v29.16b, #0xc2
-+	fmov		d9, x4
-+	mov		v9.d[1], x5
-+	tbl		v10.16b, {v9.16b}, v25.16b
-+	rev32		v11.8h, v9.8h
-+.Lfour_loop:
-+	__pmull_p8_4x_input
-+	__pmull_p8_4x_cross v0, v2, v31
-+	__pmull_p8_4x_products v0, v12, v13, v14, 0, x6, x7
-+	__pmull_p8_4x_products v2, v12, v13, v14, 1, x4, x5, 1, x6, x7
-+	__pmull_p8_4x_products v31, v15, v16, v17, 0, x8, x9
-+	__pmull_p8_4x_reconstruct v6
-+	__pmull_p8_4x_cross v1, v3, v24
-+	__pmull_p8_4x_products v1, v12, v13, v14, 0, x10, x11
-+	__pmull_p8_4x_products v3, v12, v13, v14, 1, x8, x9, 1, x10, x11
-+	__pmull_p8_4x_products v24, v15, v16, v17, 0, x12, x13
-+	__pmull_p8_4x_reconstruct v7
-+	eor		v24.16b, v24.16b, v31.16b
-+	__pmull_p8_4x_products v4, v12, v13, v14, 0, x14, x15
-+	__pmull_p8_4x_products v5, v12, v13, v14, 1, x12, x13, 1, x14, x15
-+	__pmull_p8_4x_products v24, v15, v16, v17, 0, x4, x5
-+	__pmull_p8_4x_reconstruct v8
-+	__pmull_p8_4x_reduce
++	/* x5 is a multiple of four for the three-block prefix. */
++	adrp		x4, .Lpmull_p8_4x_masks
++	subs		x5, x0, #3
++	add		x4, x4, :lo12:.Lpmull_p8_4x_masks
++	b.lo		.Ltiny
++	str		x19, [sp, #-48]!
++	ld2		{v17.2d-v18.2d}, [x3], #32
++	ldr		q25, [x4]
++	str		x21, [sp, #16]
++	ld2		{v19.2d-v20.2d}, [x3]
++	ldp		q21, q22, [x4, #32]
++	ldp		x10, x11, [x1]
++	eor		v1.16b, v17.16b, v18.16b
++	tst		x5, #3
++	eor		v2.16b, v19.16b, v20.16b
++	b.eq		.Llead3
++
++	/* Load the first group while preparing the key permutations. */
++	trn1		v31.4s, v17.4s, v18.4s
++	ldr		x3, [x2, #56]
++	trn2		v23.4s, v17.4s, v18.4s
++	ldr		x5, [x2, #24]
++	trn1		v16.4s, v19.4s, v20.4s
++	ldr		x6, [x2, #40]
++	eor		v31.16b, v31.16b, v23.16b
++	ldr		x7, [x2, #8]
++	trn2		v23.4s, v19.4s, v20.4s
++	ldr		x8, [x2, #48]
++	rev16		v3.16b, v17.16b
++	ldr		x21, [x2, #16]
++	eor		v16.16b, v16.16b, v23.16b
++	ldr		x12, [x2, #32]
++	rev16		v4.16b, v19.16b
++	ldr		x19, [x2], #64
++	rev16		v5.16b, v18.16b
 +	sub		x0, x0, #4
-+	cmp		x0, #4
++.Lloaded:
++	uzp1		v8.4s, v31.4s, v16.4s
++	rev		x3, x3
++	uzp2		v23.4s, v31.4s, v16.4s
++	rev		x5, x5
++	rev16		v6.16b, v20.16b
++	rev		x7, x7
++	eor		v8.16b, v8.16b, v23.16b
++	rev		x6, x6
++	trn1		v13.8h, v17.8h, v19.8h
++	eor		x7, x7, x10
++	trn2		v23.8h, v17.8h, v19.8h
++	eor		x9, x3, x3, lsr #16
++	trn1		v14.8h, v18.8h, v20.8h
++	eor		x17, x5, x5, lsl #16
++	eor		v13.16b, v13.16b, v23.16b
++	eor		x10, x6, x6, lsr #16
++	trn2		v23.8h, v18.8h, v20.8h
++	eor		x14, x7, x7, lsl #16
++	rev16		v7.16b, v31.16b
++	and		x9, x9, #0xffff0000ffff
++	eor		v14.16b, v14.16b, v23.16b
++	bic		x17, x17, #0xffff0000ffff
++	trn1		v15.8h, v31.8h, v16.8h
++	and		x15, x10, #0xffff0000ffff
++	trn2		v23.8h, v31.8h, v16.8h
++	bic		x14, x14, #0xffff0000ffff
++	trn1		v12.8h, v1.8h, v2.8h
++	orr		x10, x9, x17
++	eor		v15.16b, v15.16b, v23.16b
++	orr		x17, x15, x14
++	trn2		v23.8h, v1.8h, v2.8h
++	rev		x14, x8
++	rev16		v9.16b, v16.16b
++	rev		x15, x21
++	eor		v12.16b, v12.16b, v23.16b
++	fmov		d0, x3
++	fmov		d26, x5
++	rev16		v10.16b, v1.16b
++
++	/*
++	 * Pair the remaining callee saves with the first products.
++	 * The loop itself does not access the stack.
++	 */
++	pmull		v27.8h, v0.8b, v17.8b
++	str		x20, [sp, #8]
++	pmull		v28.8h, v0.8b, v3.8b
++	str		x22, [sp, #24]
++	pmull		v29.8h, v26.8b, v19.8b
++	pmull		v30.8h, v26.8b, v4.8b
++	fmov		v0.d[1], x6
++	fmov		v26.d[1], x7
++	eor		v27.16b, v27.16b, v29.16b
++	eor		v28.16b, v28.16b, v30.16b
++	pmull2		v29.8h, v0.16b, v17.16b
++	str		x23, [sp, #32]
++	pmull2		v0.8h, v0.16b, v3.16b
++	eor		v27.16b, v27.16b, v29.16b
++	pmull2		v29.8h, v26.16b, v19.16b
++	pmull2		v26.8h, v26.16b, v4.16b
++	str		x24, [sp, #40]
++	eor		v0.16b, v28.16b, v0.16b
++	eor		v27.16b, v27.16b, v29.16b
++	eor		v0.16b, v0.16b, v26.16b
++	fmov		d26, x10
++	fmov		v26.d[1], x17
++	rev16		v28.16b, v13.16b
++	shl		v29.4s, v0.4s, #8
++	tbl		v0.16b, {v0.16b}, v25.16b
++	pmull		v30.8h, v26.8b, v13.8b
++	eor		v27.16b, v27.16b, v29.16b
++	pmull		v29.8h, v26.8b, v28.8b
++	pmull2		v23.8h, v26.16b, v13.16b
++	pmull2		v26.8h, v26.16b, v28.16b
++	eor		v0.16b, v27.16b, v0.16b
++	rev16		v11.16b, v2.16b
++	eor		v27.16b, v30.16b, v23.16b
++	tbl		v24.16b, {v8.16b}, v21.16b
++	b		.Lpaired
++	.align		4
++.Lfour_loop:
++	/* Finish the preceding group while starting the next one. */
++	tbl		v27.16b, {v27.16b}, v25.16b
++	eor		x21, x9, x16
++	eor		v0.16b, v26.16b, v0.16b
++	eor		x5, x3, x8
++	eor		v0.16b, v0.16b, v27.16b
++	ldr		x12, [x2, #56]
++	fmov		d26, x14
++	fmov		d27, x15
++
++	/* XORs of low and high 64-bit limbs. */
++	fmov		x15, d0
++	fmov		x14, v0.d[1]
++	pmull		v0.8h, v26.8b, v1.8b
++	ldr		x13, [x2, #24]
++	pmull		v28.8h, v26.8b, v10.8b
++	eor		x15, x20, x15
++	pmull		v29.8h, v27.8b, v2.8b
++	eor		x14, x19, x14
++	pmull		v30.8h, v27.8b, v11.8b
++	eor		x15, x15, x15, lsr #32
++	fmov		v26.d[1], x6
++	fmov		d23, x10
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x10, x14, x14, lsr #32
++	eor		v28.16b, v28.16b, v30.16b
++	and		x6, x15, #0xffffffff
++	pmull2		v29.8h, v26.16b, v1.16b
++	and		x10, x10, #0xffffffff
++	fmov		v27.d[1], x7
++	fmov		v23.d[1], x17
++	pmull2		v26.8h, v26.16b, v10.16b
++	eor		x6, x20, x6, lsl #16
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x17, x19, x10, lsl #16
++	pmull2		v29.8h, v27.16b, v2.16b
++	eor		x6, x6, x21
++	pmull2		v27.8h, v27.16b, v11.16b
++	eor		x5, x17, x5
++	eor		v26.16b, v28.16b, v26.16b
++	eor		x17, x16, x6, lsr #32
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x10, x3, x5, lsl #32
++	eor		v26.16b, v26.16b, v27.16b
++	eor		x9, x9, x6, lsl #32
++	rev16		v27.16b, v12.16b
++	eor		x3, x17, x10
++	shl		v28.4s, v26.4s, #8
++	eor		x8, x8, x5, lsr #32
++	tbl		v26.16b, {v26.16b}, v25.16b
++	eor		x3, x3, x9
++	pmull		v29.8h, v23.8b, v12.8b
++	eor		x5, x3, x8
++	eor		v0.16b, v0.16b, v28.16b
++	eor		x3, x3, x9, lsl #63
++	pmull		v28.8h, v23.8b, v27.8b
++	eor		x5, x5, x9, lsr #1
++	pmull2		v30.8h, v23.16b, v12.16b
++	eor		x17, x3, x9, lsl #62
++	pmull2		v27.8h, v23.16b, v27.16b
++	eor		x10, x5, x9, lsr #2
++	eor		v0.16b, v0.16b, v26.16b
++	rev		x3, x12
++	eor		v26.16b, v29.16b, v30.16b
++	rev		x5, x13
++	eor		v27.16b, v28.16b, v27.16b
++	eor		x17, x17, x9, lsl #57
++	fmov		x12, d0
++	fmov		d28, x11
++	shl		v29.4s, v27.4s, #8
++	eor		x10, x10, x9, lsr #7
++	tbl		v27.16b, {v27.16b}, v25.16b
++	ldr		x9, [x2, #8]
++	fmov		x13, v0.d[1]
++	fmov		v28.d[1], x22
++	eor		v0.16b, v26.16b, v29.16b
++	ldr		x6, [x2, #40]
++	eor		v0.16b, v0.16b, v27.16b
++	rev		x7, x9
++
++	/* Four final 32-bit products, two blocks in each half. */
++	rev32		v26.8h, v8.8h
++	eor		x9, x3, x3, lsr #16
++	fmov		x15, d0
++	fmov		x14, v0.d[1]
++	pmull		v0.8h, v28.8b, v26.8b
++	rev		x6, x6
++	pmull2		v26.8h, v28.16b, v26.16b
++	eor		x15, x12, x15
++	tbl		v27.16b, {v28.16b}, v21.16b
++	eor		x14, x13, x14
++	pmull		v29.8h, v28.8b, v24.8b
++	eor		x15, x15, x15, lsr #32
++	pmull2		v30.8h, v28.16b, v24.16b
++	eor		x14, x14, x14, lsr #32
++	eor		v0.16b, v0.16b, v26.16b
++	and		x15, x15, #0xffffffff
++	pmull		v26.8h, v27.8b, v8.8b
++	and		x16, x14, #0xffffffff
++	pmull2		v27.8h, v27.16b, v8.16b
++	eor		x14, x12, x15, lsl #16
++	eor		v29.16b, v29.16b, v30.16b
++	eor		x13, x13, x16, lsl #16
++	fmov		x15, d0
++	fmov		x16, v0.d[1]
++	pmull		v0.8h, v28.8b, v8.8b
++	eor		x12, x17, x14
++	pmull2		v28.8h, v28.16b, v8.16b
++	eor		x15, x15, x16
++	eor		v26.16b, v26.16b, v27.16b
++	eor		x17, x10, x13
++	eor		v26.16b, v29.16b, v26.16b
++	eor		x15, x15, x15, lsr #32
++	eor		v0.16b, v0.16b, v28.16b
++	eor		x10, x14, x13
++	shl		v27.2d, v26.2d, #8
++	and		x13, x15, #0xffffffff
++	tbl		v26.16b, {v26.16b}, v22.16b
++	eor		x14, x17, x12, lsl #63
++	eor		v0.16b, v0.16b, v27.16b
++	eor		x17, x10, x13, lsl #16
++	eor		v23.16b, v0.16b, v26.16b
++	eor		x10, x14, x12, lsl #62
++
++	/* Low 64-bit limbs. */
++	fmov		d0, x3
++	fmov		x14, d23
++	fmov		d26, x5
++	fmov		x13, v23.d[1]
++	pmull		v27.8h, v0.8b, v17.8b
++	eor		x17, x17, x14
++	pmull		v28.8h, v0.8b, v3.8b
++	eor		x10, x10, x12, lsl #57
++	pmull		v29.8h, v26.8b, v19.8b
++	eor		x13, x17, x13
++	pmull		v30.8h, v26.8b, v4.8b
++	eor		x17, x5, x5, lsl #16
++	eor		v27.16b, v27.16b, v29.16b
++	eor		x10, x10, x13, lsr #32
++	eor		x7, x7, x10
++	fmov		v0.d[1], x6
++	fmov		v26.d[1], x7
++	eor		v28.16b, v28.16b, v30.16b
++	eor		x10, x6, x6, lsr #16
++	pmull2		v29.8h, v0.16b, v17.16b
++	eor		x14, x7, x7, lsl #16
++	pmull2		v0.8h, v0.16b, v3.16b
++	and		x9, x9, #0xffff0000ffff
++	eor		v27.16b, v27.16b, v29.16b
++	bic		x17, x17, #0xffff0000ffff
++	pmull2		v29.8h, v26.16b, v19.16b
++	and		x15, x10, #0xffff0000ffff
++	pmull2		v26.8h, v26.16b, v4.16b
++	bic		x14, x14, #0xffff0000ffff
++	eor		v0.16b, v28.16b, v0.16b
++	orr		x10, x9, x17
++	eor		v27.16b, v27.16b, v29.16b
++	orr		x17, x15, x14
++	eor		v0.16b, v0.16b, v26.16b
++	eor		x9, x12, x13, lsl #32
++	fmov		d26, x10
++	fmov		v26.d[1], x17
++	rev16		v28.16b, v13.16b
++	eor		x8, x8, x9
++	shl		v29.4s, v0.4s, #8
++	eor		x8, x8, x9, lsr #1
++	tbl		v0.16b, {v0.16b}, v25.16b
++	eor		x8, x8, x9, lsr #2
++	pmull		v30.8h, v26.8b, v13.8b
++	eor		x11, x8, x9, lsr #7
++	eor		v27.16b, v27.16b, v29.16b
++	ldr		x8, [x2, #48]
++	pmull		v29.8h, v26.8b, v28.8b
++	ldr		x9, [x2, #16]
++	pmull2		v23.8h, v26.16b, v13.16b
++	ldr		x12, [x2, #32]
++	pmull2		v26.8h, v26.16b, v28.16b
++	rev		x14, x8
++	eor		v0.16b, v27.16b, v0.16b
++	rev		x15, x9
++	eor		v27.16b, v30.16b, v23.16b
++	ldr		x19, [x2], #64
++.Lpaired:
++	eor		v26.16b, v29.16b, v26.16b
++	eor		x13, x14, x14, lsr #16
++	fmov		x9, d0
++	fmov		x8, v0.d[1]
++	shl		v0.4s, v26.4s, #8
++	eor		x16, x15, x15, lsl #16
++	tbl		v26.16b, {v26.16b}, v25.16b
++	and		x20, x13, #0xffff0000ffff
++	eor		v0.16b, v27.16b, v0.16b
++	bic		x21, x16, #0xffff0000ffff
++	eor		v0.16b, v0.16b, v26.16b
++	rev		x16, x12
++	fmov		d26, x14
++	fmov		d27, x15
++
++	/* High 64-bit limbs. */
++	fmov		x13, d0
++	fmov		x12, v0.d[1]
++	pmull		v0.8h, v26.8b, v18.8b
++	rev		x19, x19
++	pmull		v28.8h, v26.8b, v5.8b
++	orr		x20, x20, x21
++	pmull		v29.8h, v27.8b, v20.8b
++	eor		x11, x19, x11
++	pmull		v30.8h, v27.8b, v6.8b
++	eor		x19, x16, x16, lsr #16
++	fmov		v26.d[1], x16
++	fmov		d23, x20
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x21, x11, x11, lsl #16
++	eor		v28.16b, v28.16b, v30.16b
++	and		x19, x19, #0xffff0000ffff
++	pmull2		v29.8h, v26.16b, v18.16b
++	bic		x21, x21, #0xffff0000ffff
++	orr		x23, x19, x21
++	fmov		v27.d[1], x11
++	fmov		v23.d[1], x23
++
++	/*
++	 * Combine each pair as soon as its two 32-bit folds are ready.
++	 * The mixed limb then replaces one of the original inputs.
++	 */
++	pmull2		v26.8h, v26.16b, v5.16b
++	eor		x24, x3, x3, lsr #32
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x19, x14, x14, lsr #32
++	pmull2		v29.8h, v27.16b, v20.16b
++	eor		x22, x5, x5, lsr #32
++	pmull2		v27.8h, v27.16b, v6.16b
++	eor		x21, x15, x15, lsr #32
++	eor		v26.16b, v28.16b, v26.16b
++	bfi		x24, x19, #32, #32
++	eor		v0.16b, v0.16b, v29.16b
++	bfi		x22, x21, #32, #32
++	eor		v26.16b, v26.16b, v27.16b
++	eor		x14, x3, x14
++	rev16		v27.16b, v14.16b
++	eor		x15, x5, x15
++	shl		v28.4s, v26.4s, #8
++	eor		x3, x6, x6, lsr #32
++	tbl		v26.16b, {v26.16b}, v25.16b
++	eor		x19, x16, x16, lsr #32
++	pmull		v29.8h, v23.8b, v14.8b
++	eor		x5, x10, x10, lsr #32
++	eor		v0.16b, v0.16b, v28.16b
++	eor		x21, x20, x20, lsr #32
++	pmull		v28.8h, v23.8b, v27.8b
++	bfi		x3, x19, #32, #32
++	pmull2		v30.8h, v23.16b, v14.16b
++	bfi		x5, x21, #32, #32
++	pmull2		v27.8h, v23.16b, v27.16b
++	eor		x6, x6, x16
++	eor		v0.16b, v0.16b, v26.16b
++	eor		x13, x9, x13
++	eor		v26.16b, v29.16b, v30.16b
++	eor		x10, x10, x20
++	eor		v27.16b, v28.16b, v27.16b
++	eor		x13, x13, x13, lsr #32
++	fmov		x21, d0
++	fmov		x19, v0.d[1]
++	shl		v0.4s, v27.4s, #8
++	and		x16, x13, #0xffffffff
++	tbl		v27.16b, {v27.16b}, v25.16b
++	eor		x13, x7, x7, lsr #32
++	eor		v0.16b, v26.16b, v0.16b
++	eor		x9, x9, x16, lsl #16
++	eor		v0.16b, v0.16b, v27.16b
++	eor		x7, x7, x11
++	fmov		d26, x24
++	fmov		d27, x22
++
++	/* XORs of adjacent 32-bit limbs. */
++	fmov		x20, d0
++	fmov		x16, v0.d[1]
++	pmull		v0.8h, v26.8b, v31.8b
++	eor		x11, x11, x11, lsr #32
++	pmull		v28.8h, v26.8b, v7.8b
++	eor		x12, x8, x12
++	pmull		v29.8h, v27.8b, v16.8b
++	bfi		x13, x11, #32, #32
++	pmull		v30.8h, v27.8b, v9.8b
++	eor		x11, x17, x17, lsr #32
++	fmov		v26.d[1], x3
++	fmov		d23, x5
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x5, x23, x23, lsr #32
++	eor		v28.16b, v28.16b, v30.16b
++	eor		x17, x17, x23
++	pmull2		v29.8h, v26.16b, v31.16b
++	bfi		x11, x5, #32, #32
++	fmov		v27.d[1], x13
++	fmov		v23.d[1], x11
++	pmull2		v26.8h, v26.16b, v7.16b
++	eor		x11, x24, x24, lsr #32
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x3, x3, x3, lsr #32
++	pmull2		v29.8h, v27.16b, v16.16b
++	eor		x22, x22, x22, lsr #32
++	pmull2		v27.8h, v27.16b, v9.16b
++	eor		x5, x13, x13, lsr #32
++	eor		v26.16b, v28.16b, v26.16b
++	bfi		x11, x3, #32, #32
++	eor		v0.16b, v0.16b, v29.16b
++	bfi		x22, x5, #32, #32
++	eor		v26.16b, v26.16b, v27.16b
++	eor		x3, x21, x20
++	rev16		v27.16b, v15.16b
++	eor		x16, x19, x16
++	shl		v28.4s, v26.4s, #8
++	eor		x12, x12, x12, lsr #32
++	tbl		v26.16b, {v26.16b}, v25.16b
++	eor		x3, x3, x3, lsr #32
++	pmull		v29.8h, v23.8b, v15.8b
++	eor		x16, x16, x16, lsr #32
++	eor		v0.16b, v0.16b, v28.16b
++	and		x12, x12, #0xffffffff
++	pmull		v28.8h, v23.8b, v27.8b
++	and		x3, x3, #0xffffffff
++	pmull2		v30.8h, v23.16b, v15.16b
++	and		x20, x16, #0xffffffff
++	pmull2		v27.8h, v23.16b, v27.16b
++	eor		x16, x8, x12, lsl #16
++	eor		v0.16b, v0.16b, v26.16b
++	eor		x3, x21, x3, lsl #16
++	eor		v26.16b, v29.16b, v30.16b
++	eor		x8, x19, x20, lsl #16
++	eor		v27.16b, v28.16b, v27.16b
++
++	/*
++	 * x0 excludes the current group.  Loop if at least four remain.
++	 * After the last subtraction its low bits give the tail size.
++	 */
++	subs		x0, x0, #4
++	fmov		x20, d0
++	fmov		x19, v0.d[1]
++	shl		v0.4s, v27.4s, #8
 +	b.hs		.Lfour_loop
-+	st1		{v31.2d}, [x1]
-+	cbnz		x0, .Lfour_tail
-+.Lfour_exit:
++
++	/* Drain the final group without reading a successor. */
++	tbl		v27.16b, {v27.16b}, v25.16b
++	eor		x21, x9, x16
++	eor		v0.16b, v26.16b, v0.16b
++	eor		x5, x3, x8
++	eor		v0.16b, v0.16b, v27.16b
++	ldr		x24, [sp, #40]
++	fmov		d26, x14
++	fmov		d27, x15
++
++	/* XORs of low and high 64-bit limbs. */
++	fmov		x15, d0
++	fmov		x14, v0.d[1]
++	pmull		v0.8h, v26.8b, v1.8b
++	ldr		x23, [sp, #32]
++	pmull		v28.8h, v26.8b, v10.8b
++	eor		x15, x20, x15
++	pmull		v29.8h, v27.8b, v2.8b
++	eor		x14, x19, x14
++	pmull		v30.8h, v27.8b, v11.8b
++	eor		x15, x15, x15, lsr #32
++	fmov		v26.d[1], x6
++	fmov		d23, x10
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x10, x14, x14, lsr #32
++	eor		v28.16b, v28.16b, v30.16b
++	and		x6, x15, #0xffffffff
++	pmull2		v29.8h, v26.16b, v1.16b
++	and		x10, x10, #0xffffffff
++	fmov		v27.d[1], x7
++	fmov		v23.d[1], x17
++	pmull2		v26.8h, v26.16b, v10.16b
++	eor		x6, x20, x6, lsl #16
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x17, x19, x10, lsl #16
++	pmull2		v29.8h, v27.16b, v2.16b
++	eor		x6, x6, x21
++	pmull2		v27.8h, v27.16b, v11.16b
++	eor		x5, x17, x5
++	eor		v26.16b, v28.16b, v26.16b
++	eor		x17, x16, x6, lsr #32
++	eor		v0.16b, v0.16b, v29.16b
++	eor		x10, x3, x5, lsl #32
++	eor		v26.16b, v26.16b, v27.16b
++	eor		x9, x9, x6, lsl #32
++	rev16		v27.16b, v12.16b
++	eor		x3, x17, x10
++	shl		v28.4s, v26.4s, #8
++	eor		x8, x8, x5, lsr #32
++	tbl		v26.16b, {v26.16b}, v25.16b
++	eor		x3, x3, x9
++	pmull		v29.8h, v23.8b, v12.8b
++	eor		x5, x3, x8
++	eor		v0.16b, v0.16b, v28.16b
++	eor		x3, x3, x9, lsl #63
++	pmull		v28.8h, v23.8b, v27.8b
++	eor		x5, x5, x9, lsr #1
++	pmull2		v30.8h, v23.16b, v12.16b
++	eor		x17, x3, x9, lsl #62
++	pmull2		v27.8h, v23.16b, v27.16b
++	eor		x10, x5, x9, lsr #2
++	eor		v0.16b, v0.16b, v26.16b
++	ldr		x21, [sp, #16]
++	eor		v26.16b, v29.16b, v30.16b
++	ldr		x20, [sp, #8]
++	eor		v27.16b, v28.16b, v27.16b
++	eor		x17, x17, x9, lsl #57
++	fmov		x12, d0
++	fmov		d28, x11
++	shl		v29.4s, v27.4s, #8
++	eor		x10, x10, x9, lsr #7
++	tbl		v27.16b, {v27.16b}, v25.16b
++	fmov		x13, v0.d[1]
++	fmov		v28.d[1], x22
++	eor		v0.16b, v26.16b, v29.16b
++	ldr		x22, [sp, #24]
++	eor		v0.16b, v0.16b, v27.16b
++	ldr		x19, [sp], #48
++
++	/*
++	 * Four final 32-bit products, two blocks in each half.
++	 * Keep the tail test flags live until the reduction finishes.
++	 */
++	rev32		v26.8h, v8.8h
++	tst		x0, #3
++	fmov		x15, d0
++	fmov		x14, v0.d[1]
++	pmull		v0.8h, v28.8b, v26.8b
++	pmull2		v26.8h, v28.16b, v26.16b
++	eor		x15, x12, x15
++	tbl		v27.16b, {v28.16b}, v21.16b
++	eor		x14, x13, x14
++	pmull		v29.8h, v28.8b, v24.8b
++	eor		x15, x15, x15, lsr #32
++	pmull2		v30.8h, v28.16b, v24.16b
++	eor		x14, x14, x14, lsr #32
++	eor		v0.16b, v0.16b, v26.16b
++	and		x15, x15, #0xffffffff
++	pmull		v26.8h, v27.8b, v8.8b
++	and		x16, x14, #0xffffffff
++	pmull2		v27.8h, v27.16b, v8.16b
++	eor		x14, x12, x15, lsl #16
++	eor		v29.16b, v29.16b, v30.16b
++	eor		x13, x13, x16, lsl #16
++	fmov		x15, d0
++	fmov		x16, v0.d[1]
++	pmull		v0.8h, v28.8b, v8.8b
++	eor		x12, x17, x14
++	pmull2		v28.8h, v28.16b, v8.16b
++	eor		x15, x15, x16
++	eor		v26.16b, v26.16b, v27.16b
++	eor		x17, x10, x13
++	eor		v26.16b, v29.16b, v26.16b
++	eor		x15, x15, x15, lsr #32
++	eor		v0.16b, v0.16b, v28.16b
++	eor		x10, x14, x13
++	shl		v27.2d, v26.2d, #8
++	and		x13, x15, #0xffffffff
++	tbl		v26.16b, {v26.16b}, v22.16b
++	eor		x14, x17, x12, lsl #63
++	eor		v0.16b, v0.16b, v27.16b
++	eor		x17, x10, x13, lsl #16
++	eor		v0.16b, v0.16b, v26.16b
++	eor		x10, x14, x12, lsl #62
++	fmov		x14, d0
++	fmov		x13, v0.d[1]
++	eor		x17, x17, x14
++	eor		x10, x10, x12, lsl #57
++	eor		x13, x17, x13
++	eor		x10, x10, x13, lsr #32
++	/* Reconstruct H for a possible one-block tail. */
++	zip1		v16.2d, v17.2d, v18.2d
++	eor		x9, x12, x13, lsl #32
++	eor		x8, x8, x9
++	eor		x8, x8, x9, lsr #1
++	eor		x8, x8, x9, lsr #2
++	eor		x11, x8, x9, lsr #7
++	b.ne		.Lshort
++	stp		x10, x11, [x1]
++.Ldone:
 +	ret
-+.Lfour_tail:
-+	mov		x4, xzr
-+	b		pmull_ghash_update_p8
++
++.Ltiny:
++	/* x4 already points to the masks.  Skip all loads for zero blocks. */
++	cbz		x0, .Ldone
++	ldr		q26, [x4, #16]
++	tbz		x0, #1, .Ltiny1
++	ld2		{v17.2d-v18.2d}, [x3]
++	ldp		q21, q22, [x4, #32]
++	trn1		v31.4s, v17.4s, v18.4s
++	ldr		x10, [x1]
++	trn2		v25.4s, v17.4s, v18.4s
++	ldr		x11, [x1, #8]
++	eor		v31.16b, v31.16b, v25.16b
++	ldr		x8, [x2, #16]
++	eor		v1.16b, v17.16b, v18.16b
++	ldr		x9, [x2, #24]
++
++.Ltwo_common:
++	/*
++	 * Both callers have Y in x10/x11 and X2 in x8/x9.  Load X1
++	 * alongside the key shuffles and XOR Y into its reversed limbs.
++	 */
++	tbl		v12.16b, {v31.16b}, v21.16b
++	ldr		x6, [x2]
++	rev32		v15.8h, v31.8h
++	ldr		x7, [x2, #8]
++	tbl		v25.16b, {v17.16b}, v21.16b
++	rev		x8, x8
++	rev32		v16.8h, v17.8h
++	rev		x9, x9
++	tbl		v29.16b, {v18.16b}, v21.16b
++	rev		x6, x6
++	rev32		v30.8h, v18.8h
++	rev		x7, x7
++	tbl		v19.16b, {v1.16b}, v21.16b
++	eor		x7, x7, x10
++	rev32		v4.8h, v1.8h
++	eor		x6, x6, x11
++	/*
++	 * Reconstruct the two 64-bit lanes of each product in parallel.
++	 * For a lane, let U be the packed byte diagonal, V the product
++	 * with halfwords exchanged in each word, and W the XOR of the
++	 * two odd rotations.  With t = W >> 48, the result is
++	 *
++	 *   U ^ (((V ^ (V >> 32)) & 0xffffffff) << 16)
++	 *     ^ (W << 8) ^ (t << 24) ^ (t << 56).
++	 *
++	 * Fill scalar slots with the V and W corrections.  Later groups
++	 * keep W in vectors to make room for the reduction.  x14/x15 are
++	 * the inner products, x3/x4 and x5/x6 the two diagonal pairs.
++	 */
++	fmov		d0, x9
++	fmov		d20, x8
++	fmov		v0.d[1], x7
++	fmov		v20.d[1], x6
++	eor		v2.16b, v0.16b, v20.16b
++	trn1		v3.4s, v0.4s, v20.4s
++	trn2		v14.4s, v0.4s, v20.4s
++	eor		v3.16b, v3.16b, v14.16b
++	uzp1		v5.4s, v2.4s, v1.4s
++	uzp2		v8.4s, v2.4s, v1.4s
++	eor		v5.16b, v5.16b, v8.16b
++	pmull		v9.8h, v3.8b, v31.8b
++	pmull2		v14.8h, v3.16b, v31.16b
++	tbl		v13.16b, {v3.16b}, v21.16b
++	pmull		v11.8h, v3.8b, v15.8b
++	pmull		v10.8h, v3.8b, v12.8b
++	pmull2		v12.8h, v3.16b, v12.16b
++	eor		v9.16b, v9.16b, v14.16b
++	pmull2		v15.8h, v3.16b, v15.16b
++	pmull		v14.8h, v13.8b, v31.8b
++	pmull2		v13.8h, v13.16b, v31.16b
++	eor		v10.16b, v10.16b, v12.16b
++	eor		v11.16b, v11.16b, v15.16b
++	fmov		x14, d9
++	fmov		x15, v9.d[1]
++	eor		v10.16b, v10.16b, v14.16b
++	eor		v10.16b, v10.16b, v13.16b
++	fmov		x12, d11
++	fmov		x13, v11.d[1]
++	fmov		x5, d10
++	fmov		x6, v10.d[1]
++	pmull		v9.8h, v0.8b, v17.8b
++	eor		x12, x12, x12, lsr #32
++	pmull2		v14.8h, v0.16b, v17.16b
++	eor		x13, x13, x13, lsr #32
++	tbl		v13.16b, {v0.16b}, v21.16b
++	eor		x14, x14, x5, lsl #8
++	pmull		v11.8h, v0.8b, v16.8b
++	eor		x15, x15, x6, lsl #8
++	pmull		v10.8h, v0.8b, v25.8b
++	and		x12, x12, #0xffffffff
++	pmull2		v12.8h, v0.16b, v25.16b
++	and		x13, x13, #0xffffffff
++	eor		v9.16b, v9.16b, v14.16b
++	lsr		x5, x5, #48
++	pmull2		v15.8h, v0.16b, v16.16b
++	lsr		x6, x6, #48
++	pmull		v14.8h, v13.8b, v17.8b
++	eor		x14, x14, x12, lsl #16
++	pmull2		v13.8h, v13.16b, v17.16b
++	eor		x15, x15, x13, lsl #16
++	eor		v10.16b, v10.16b, v12.16b
++	eor		x14, x14, x5, lsl #24
++	eor		v11.16b, v11.16b, v15.16b
++	eor		x15, x15, x6, lsl #24
++	fmov		x3, d9
++	fmov		x4, v9.d[1]
++	eor		v10.16b, v10.16b, v14.16b
++	eor		x14, x14, x5, lsl #56
++	eor		v10.16b, v10.16b, v13.16b
++	eor		x15, x15, x6, lsl #56
++	fmov		x11, d11
++	fmov		x16, v11.d[1]
++	fmov		x9, d10
++	fmov		x10, v10.d[1]
++	pmull		v9.8h, v20.8b, v18.8b
++	eor		x11, x11, x11, lsr #32
++	pmull2		v14.8h, v20.16b, v18.16b
++	eor		x16, x16, x16, lsr #32
++	tbl		v13.16b, {v20.16b}, v21.16b
++	eor		x3, x3, x9, lsl #8
++	pmull		v11.8h, v20.8b, v30.8b
++	eor		x4, x4, x10, lsl #8
++	pmull		v10.8h, v20.8b, v29.8b
++	and		x11, x11, #0xffffffff
++	pmull2		v12.8h, v20.16b, v29.16b
++	and		x16, x16, #0xffffffff
++	eor		v9.16b, v9.16b, v14.16b
++	lsr		x9, x9, #48
++	pmull2		v15.8h, v20.16b, v30.16b
++	lsr		x10, x10, #48
++	pmull		v14.8h, v13.8b, v18.8b
++	eor		x3, x3, x11, lsl #16
++	pmull2		v13.8h, v13.16b, v18.16b
++	eor		x4, x4, x16, lsl #16
++	eor		v10.16b, v10.16b, v12.16b
++	eor		x3, x3, x9, lsl #24
++	eor		v11.16b, v11.16b, v15.16b
++	eor		x4, x4, x10, lsl #24
++	eor		v10.16b, v10.16b, v14.16b
++	eor		x3, x3, x9, lsl #56
++	eor		v10.16b, v10.16b, v13.16b
++	eor		x4, x4, x10, lsl #56
++	fmov		x12, d11
++	fmov		x13, v11.d[1]
++	tbl		v14.16b, {v10.16b}, v22.16b
++	eor		x14, x14, x3
++	shl		v15.2d, v10.2d, #8
++	eor		x14, x14, x4
++	eor		v9.16b, v9.16b, v14.16b
++	eor		x3, x3, x14, lsl #32
++	eor		v7.16b, v9.16b, v15.16b
++	eor		x4, x4, x14, lsr #32
++	fmov		x5, d7
++	fmov		x6, v7.d[1]
++	pmull		v9.8h, v2.8b, v1.8b
++	eor		x7, x3, x4
++	pmull2		v14.8h, v2.16b, v1.16b
++	eor		x8, x7, x3, lsr #1
++	tbl		v13.16b, {v2.16b}, v21.16b
++	eor		x7, x7, x3, lsl #63
++	pmull		v11.8h, v2.8b, v4.8b
++	eor		x7, x7, x3, lsl #62
++	pmull		v10.8h, v2.8b, v19.8b
++	eor		x8, x8, x3, lsr #2
++	pmull2		v12.8h, v2.16b, v19.16b
++	eor		x7, x7, x3, lsl #57
++	eor		v9.16b, v9.16b, v14.16b
++	eor		x8, x8, x3, lsr #7
++	pmull2		v15.8h, v2.16b, v4.16b
++	eor		x12, x12, x12, lsr #32
++	pmull		v14.8h, v13.8b, v1.8b
++	eor		x13, x13, x13, lsr #32
++	pmull2		v13.8h, v13.16b, v1.16b
++	and		x12, x12, #0xffffffff
++	eor		v10.16b, v10.16b, v12.16b
++	and		x13, x13, #0xffffffff
++	eor		v11.16b, v11.16b, v15.16b
++	eor		x5, x5, x12, lsl #16
++	eor		v10.16b, v10.16b, v14.16b
++	eor		x6, x6, x13, lsl #16
++	eor		v10.16b, v10.16b, v13.16b
++	eor		x15, x15, x5
++	fmov		x11, d11
++	fmov		x16, v11.d[1]
++	tbl		v14.16b, {v10.16b}, v22.16b
++	eor		x15, x15, x6
++	shl		v15.2d, v10.2d, #8
++	eor		x5, x5, x15, lsl #32
++	eor		v9.16b, v9.16b, v14.16b
++	eor		x6, x6, x15, lsr #32
++	eor		v4.16b, v9.16b, v15.16b
++	eor		x7, x7, x5
++	fmov		x9, d4
++	fmov		x10, v4.d[1]
++	ext		v16.16b, v5.16b, v5.16b, #8
++	eor		x8, x8, x5
++	tbl		v12.16b, {v5.16b}, v21.16b
++	eor		x8, x8, x6
++	rev32		v15.8h, v16.8h
++	eor		x11, x11, x11, lsr #32
++	pmull		v9.8h, v5.8b, v16.8b
++	eor		x16, x16, x16, lsr #32
++	pmull		v11.8h, v5.8b, v15.8b
++	and		x11, x11, #0xffffffff
++	pmull		v10.8h, v16.8b, v12.8b
++	and		x16, x16, #0xffffffff
++	pmull2		v14.8h, v16.16b, v12.16b
++	eor		x9, x9, x11, lsl #16
++	tbl		v12.16b, {v11.16b}, v26.16b
++	eor		x10, x10, x16, lsl #16
++	eor		v10.16b, v10.16b, v14.16b
++	/*
++	 * Fold the two diagonals into the middle 64 bits now.  The
++	 * low seven bits of x7 are unchanged, so both paths can use
++	 * the same reduction and insert the last cross term late.
++	 */
++	eor		x14, x9, x10
++	shl		v13.2d, v11.2d, #16
++	eor		x7, x7, x14, lsl #32
++	tbl		v14.16b, {v10.16b}, v22.16b
++	eor		x8, x8, x14, lsr #32
++	shl		v15.2d, v10.2d, #8
++	b		.Lreduce_short
++
++.Lshort:
++	/* v17/v18 still hold H and H^2.  x10 and x11 hold Y. */
++	ldr		q26, [x4, #16]
++	tbz		x0, #1, .Lone
++
++.Ltwo:
++	/* Pair X2 with H and Y ^ X1 with H^2.  Reuse v31 and v1. */
++	ldr		x8, [x2, #16]
++	ldr		x9, [x2, #24]
++	b		.Ltwo_common
++
++.Ltiny1:
++	/* Match the key and accumulator layout of a one-block tail. */
++	ld1		{v16.16b}, [x3]
++	ldp		q21, q22, [x4, #32]
++	ext		v17.16b, v16.16b, v16.16b, #8
++	ldr		x10, [x1]
++	eor		v1.16b, v16.16b, v17.16b
++	ldr		x11, [x1, #8]
++
++.Lone:
++	/* Y is in x10 and x11.  The low half of v1 holds Hlo ^ Hhi. */
++	ldr		x6, [x2]
++	ldr		x7, [x2, #8]
++	rev64		v20.4s, v1.4s
++	tbl		v25.16b, {v16.16b}, v21.16b
++	rev		x6, x6
++	rev32		v8.8h, v16.8h
++	rev		x7, x7
++	zip1		v18.2d, v1.2d, v20.2d
++	eor		x7, x7, x10
++	eor		x6, x6, x11
++
++	/*
++	 * Use both lanes for a single input.  As in the two-block case
++	 * x7 and x8 accumulate the low and high intermediate limbs.
++	 * L(x7) can start before the last 32-bit cross term arrives.
++	 */
++	/* Duplicate the input limb XOR for the mixed product. */
++	fmov		d0, x7
++	eor		x5, x6, x7
++	fmov		v0.d[1], x6
++	uzp1		v3.4s, v0.4s, v16.4s
++	uzp2		v4.4s, v0.4s, v16.4s
++	eor		v3.16b, v3.16b, v4.16b
++	dup		v2.2d, x5
++	ext		v19.16b, v3.16b, v3.16b, #8
++	tbl		v12.16b, {v3.16b}, v21.16b
++	rev32		v15.8h, v19.8h
++	pmull		v9.8h, v3.8b, v19.8b
++	pmull		v11.8h, v3.8b, v15.8b
++	pmull		v10.8h, v19.8b, v12.8b
++	pmull2		v14.8h, v19.16b, v12.16b
++	fmov		x14, d9
++	fmov		x15, v9.d[1]
++	eor		v10.16b, v10.16b, v14.16b
++	fmov		x12, d11
++	fmov		x13, v11.d[1]
++	fmov		x5, d10
++	fmov		x6, v10.d[1]
++	tbl		v30.16b, {v0.16b}, v21.16b
++	eor		x12, x12, x12, lsr #32
++	pmull		v9.8h, v0.8b, v16.8b
++	eor		x13, x13, x13, lsr #32
++	pmull		v11.8h, v0.8b, v8.8b
++	eor		x14, x14, x5, lsl #8
++	pmull		v10.8h, v0.8b, v25.8b
++	eor		x15, x15, x6, lsl #8
++	pmull		v14.8h, v30.8b, v16.8b
++	and		x12, x12, #0xffffffff
++	pmull2		v31.8h, v0.16b, v8.16b
++	and		x13, x13, #0xffffffff
++	eor		v10.16b, v10.16b, v14.16b
++	lsr		x5, x5, #48
++	fmov		x11, d11
++	fmov		x16, v11.d[1]
++	tbl		v14.16b, {v10.16b}, v22.16b
++	lsr		x6, x6, #48
++	shl		v15.2d, v10.2d, #8
++	eor		x14, x14, x12, lsl #16
++	eor		v9.16b, v9.16b, v14.16b
++	eor		x15, x15, x13, lsl #16
++	eor		v6.16b, v9.16b, v15.16b
++	eor		x14, x14, x5, lsl #24
++	fmov		x3, d6
++	fmov		x4, v6.d[1]
++	pmull2		v9.8h, v0.16b, v16.16b
++	eor		x15, x15, x6, lsl #24
++	pmull2		v10.8h, v0.16b, v25.16b
++	eor		x14, x14, x5, lsl #56
++	pmull2		v14.8h, v30.16b, v16.16b
++	eor		x15, x15, x6, lsl #56
++	tbl		v12.16b, {v31.16b}, v26.16b
++	eor		x11, x11, x11, lsr #32
++	eor		v10.16b, v10.16b, v14.16b
++	eor		x16, x16, x16, lsr #32
++	shl		v13.2d, v31.2d, #16
++	and		x11, x11, #0xffffffff
++	tbl		v14.16b, {v10.16b}, v22.16b
++	and		x16, x16, #0xffffffff
++	shl		v15.2d, v10.2d, #8
++	eor		x3, x3, x11, lsl #16
++	eor		v9.16b, v9.16b, v12.16b
++	eor		x4, x4, x16, lsl #16
++	eor		v9.16b, v9.16b, v13.16b
++	eor		x14, x14, x3
++	eor		v9.16b, v9.16b, v14.16b
++	eor		x14, x14, x4
++	eor		v7.16b, v9.16b, v15.16b
++	eor		x3, x3, x14, lsl #32
++	fmov		x5, d7
++	fmov		x6, v7.d[1]
++	rev32		v8.8h, v18.8h
++	eor		x4, x4, x14, lsr #32
++	tbl		v25.16b, {v18.16b}, v21.16b
++	eor		x7, x3, x4
++	tbl		v30.16b, {v2.16b}, v21.16b
++	eor		x8, x7, x3, lsr #1
++	pmull		v9.8h, v2.8b, v18.8b
++	eor		x7, x7, x3, lsl #63
++	pmull		v11.8h, v2.8b, v8.8b
++	eor		x7, x7, x3, lsl #62
++	pmull		v10.8h, v2.8b, v25.8b
++	eor		x8, x8, x3, lsr #2
++	pmull		v14.8h, v30.8b, v18.8b
++	eor		x7, x7, x3, lsl #57
++	pmull2		v31.8h, v2.16b, v8.16b
++	eor		x8, x8, x3, lsr #7
++	eor		v10.16b, v10.16b, v14.16b
++	eor		x15, x15, x5
++	fmov		x11, d11
++	fmov		x16, v11.d[1]
++	tbl		v14.16b, {v10.16b}, v22.16b
++	eor		x15, x15, x6
++	shl		v15.2d, v10.2d, #8
++	eor		x5, x5, x15, lsl #32
++	eor		v9.16b, v9.16b, v14.16b
++	eor		x6, x6, x15, lsr #32
++	eor		v4.16b, v9.16b, v15.16b
++	eor		x7, x7, x5
++	fmov		x9, d4
++	fmov		x10, v4.d[1]
++	pmull2		v9.8h, v2.16b, v18.16b
++	eor		x8, x8, x5
++	pmull2		v10.8h, v2.16b, v25.16b
++	eor		x8, x8, x6
++	pmull2		v14.8h, v30.16b, v18.16b
++	eor		x11, x11, x11, lsr #32
++	tbl		v12.16b, {v31.16b}, v26.16b
++	eor		x16, x16, x16, lsr #32
++	eor		v10.16b, v10.16b, v14.16b
++	and		x11, x11, #0xffffffff
++	shl		v13.2d, v31.2d, #16
++	and		x16, x16, #0xffffffff
++	tbl		v14.16b, {v10.16b}, v22.16b
++	eor		x9, x9, x11, lsl #16
++	shl		v15.2d, v10.2d, #8
++	eor		x10, x10, x16, lsl #16
++
++.Lreduce_short:
++	/* Combine the last partial products and reduce once. */
++	eor		v9.16b, v9.16b, v12.16b
++	eor		x7, x7, x9
++	eor		v9.16b, v9.16b, v13.16b
++	eor		x8, x8, x10
++	eor		v9.16b, v9.16b, v14.16b
++	eor		x8, x8, x7, lsl #63
++	eor		v10.16b, v9.16b, v15.16b
++	eor		x8, x8, x7, lsl #62
++	eor		x8, x8, x7, lsl #57
++	fmov		x12, d10
++	fmov		x13, v10.d[1]
++	eor		x12, x12, x13
++	eor		x7, x7, x12, lsl #32
++	eor		x8, x8, x12, lsr #32
++	eor		x6, x6, x7
++	eor		x6, x6, x7, lsr #1
++	eor		x6, x6, x7, lsr #2
++	eor		x6, x6, x7, lsr #7
++	stp		x8, x6, [x1]
++	ret
++
++	/*
++	 * Start with [0, Y ^ X1, X2, X3].  Put the reversed accumulator
++	 * in the dummy block so the XOR at .Lloaded clears that term.
++	 * Only read the three real blocks.
++	 */
++.Llead3:
++	trn1		v31.4s, v17.4s, v18.4s
++	ldr		x5, [x2, #8]
++	trn2		v23.4s, v17.4s, v18.4s
++	ldr		x3, [x2, #40]
++	trn1		v16.4s, v19.4s, v20.4s
++	ldr		x6, [x2, #24]
++	eor		v31.16b, v31.16b, v23.16b
++	ldr		x8, [x2, #32]
++	trn2		v23.4s, v19.4s, v20.4s
++	ldr		x12, [x2, #16]
++	rev16		v3.16b, v17.16b
++	ldr		x21, [x2], #48
++	eor		v16.16b, v16.16b, v23.16b
++	rev		x7, x10
++	rev16		v4.16b, v19.16b
++	rev		x19, x11
++	rev16		v5.16b, v18.16b
++	eor		x5, x5, x7
++	eor		x21, x21, x19
++	sub		x0, x0, #3
++	b		.Lloaded
 +SYM_FUNC_END(pmull_ghash_update_p8_4x)
 +
 +	.pushsection	.rodata, "a"
 +	.align		4
 +.Lpmull_p8_4x_masks:
++	/* v25 corrects the 8-bit shift within each 32-bit product. */
++	.byte		255, 2, 3, 2, 255, 6, 7, 6, 255, 10, 11, 10, 255, 14, 15, 14
++	/* v26 corrects the 16-bit shift within each 64-bit product. */
++	.byte		255, 255, 4, 5, 6, 7, 4, 5, 255, 255, 12, 13, 14, 15, 12, 13
++
++	/* v21 rotates bytes within words.  v22 corrects the odd terms. */
 +	.byte		1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8, 13, 14, 15, 12
-+	.byte		255, 0, 1, 2, 3, 4, 5, 255, 255, 8, 9, 10, 11, 12, 13, 255
-+	.byte		255, 255, 255, 6, 7, 255, 255, 255, 255, 255, 255, 14, 15, 255, 255, 255
-+	.byte		255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 6, 7, 255, 255, 255, 255
-+	.byte		255, 255, 0, 1, 2, 3, 255, 255, 255, 255, 8, 9, 10, 11, 255, 255
++	.byte		255, 255, 255, 6, 7, 255, 255, 6, 255, 255, 255, 14, 15, 255, 255, 14
 +	.popsection
++#endif
  
  	KS0		.req	v8
  	KS1		.req	v9
 --- a/arch/arm64/crypto/ghash-ce-glue.c
 +++ b/arch/arm64/crypto/ghash-ce-glue.c
-@@ -50,6 +50,9 @@
+@@ -50,6 +50,11 @@
  asmlinkage void pmull_ghash_update_p8(int blocks, u64 dg[], const char *src,
  				      u64 const h[][2], const char *head);
  
++#define GHASH_POWERS (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN) ? 1 : 4)
++
 +asmlinkage void pmull_ghash_update_p8_4x(size_t blocks, u64 dg[], const char *src,
 +					 u64 const h[][2]);
 +
  asmlinkage void pmull_gcm_encrypt(int bytes, u8 dst[], const u8 src[],
  				  u64 const h[][2], u64 dg[], u8 ctr[],
  				  u32 const rk[], int rounds, u8 tag[]);
-@@ -95,8 +98,9 @@
+@@ -95,8 +100,12 @@
  	do {
  		int chunk = min(blocks, MAX_BLOCKS);
  
 -		ghash_do_simd_update(chunk, ctx->digest, src, key, NULL,
 -				     pmull_ghash_update_p8);
 +		kernel_neon_begin();
-+		pmull_ghash_update_p8_4x(chunk, ctx->digest, src, key->h);
++		if (GHASH_POWERS == 1)
++			pmull_ghash_update_p8(chunk, ctx->digest, src, key->h, NULL);
++		else
++			pmull_ghash_update_p8_4x(chunk, ctx->digest, src, key->h);
 +		kernel_neon_end();
  		blocks -= chunk;
  		src += chunk * GHASH_BLOCK_SIZE;
  	} while (unlikely(blocks > 0));
-@@ -155,6 +159,8 @@
+@@ -155,6 +164,8 @@
  			const u8 *inkey, unsigned int keylen)
  {
  	struct ghash_key *key = crypto_shash_ctx(tfm);
@@ -273,12 +1138,12 @@ Signed-off-by: LGA1150 <9155358+LGA1150@users.noreply.github.com>
  
  	if (keylen != GHASH_BLOCK_SIZE)
  		return -EINVAL;
-@@ -163,6 +169,12 @@
+@@ -163,6 +174,12 @@
  	memcpy(&key->k, inkey, GHASH_BLOCK_SIZE);
  
  	ghash_reflect(key->h[0], &key->k);
 +	h = key->k;
-+	for (i = 1; i < 4; i++) {
++	for (i = 1; i < GHASH_POWERS; i++) {
 +		gf128mul_lle(&h, &key->k);
 +		ghash_reflect(key->h[i], &h);
 +	}
@@ -286,12 +1151,12 @@ Signed-off-by: LGA1150 <9155358+LGA1150@users.noreply.github.com>
  	return 0;
  }
  
-@@ -172,7 +184,7 @@
+@@ -172,7 +189,7 @@
  	.base.cra_priority	= 150,
  	.base.cra_flags		= CRYPTO_AHASH_ALG_BLOCK_ONLY,
  	.base.cra_blocksize	= GHASH_BLOCK_SIZE,
 -	.base.cra_ctxsize	= sizeof(struct ghash_key) + sizeof(u64[2]),
-+	.base.cra_ctxsize	= sizeof(struct ghash_key) + 4 * sizeof(u64[2]),
++	.base.cra_ctxsize	= sizeof(struct ghash_key) + GHASH_POWERS * sizeof(u64[2]),
  	.base.cra_module	= THIS_MODULE,
  
  	.digestsize		= GHASH_DIGEST_SIZE,
